@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { ArrowLeft, Upload, FileSpreadsheet, CheckCircle, AlertCircle, Calendar, Trash, Loader2 } from 'lucide-react';
+import { ArrowLeft, Upload, FileSpreadsheet, CheckCircle, AlertCircle, Calendar, Trash, Loader2, Database, RefreshCw } from 'lucide-react';
 import { parseCSV } from '../utils/csvParser';
 import { parseXlsx } from '../utils/xlsxParser';
 import { saveTeamTickets, saveTeamChamados, saveMonthData, loadMonthData } from '../utils/storage';
 import { teamService } from '../services/teamService';
+import { glpiAgent, AGENT_DOWNLOAD_URL, AGENT_OFFLINE_MSG } from '../services/glpiAgent';
+import type { Ticket } from '../utils/types';
 
 export const ImportConfiguration: React.FC = () => {
   const { teamId } = useParams<{ teamId: string }>();
@@ -20,6 +22,7 @@ export const ImportConfiguration: React.FC = () => {
   const [stats, setStats] = useState<{ tickets: number; chamados: number }>({ tickets: 0, chamados: 0 });
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
+  const [lastGlpiSync, setLastGlpiSync] = useState<string | null>(null);
 
   // Load stats for selected month when it changes
   useEffect(() => {
@@ -55,6 +58,48 @@ export const ImportConfiguration: React.FC = () => {
     setSelectedMonth(e.target.value);
   };
 
+  // Grava os tickets do GLPI do mês selecionado (mesmo fluxo para CSV e consulta direta ao banco)
+  const persistTickets = async (teamId: string, tickets: Ticket[], origem: string) => {
+    // 1. Salva no localStorage (compatibilidade com dashboard atual)
+    saveMonthData(teamId, selectedMonth, { tickets });
+    saveTeamTickets(teamId, tickets);
+
+    // 2. Persiste no banco via API
+    try {
+      await teamService.uploadTickets(teamId, tickets, selectedMonth);
+      setMessage({ type: 'success', text: `☁️ ${tickets.length} tickets ${origem} e salvos no banco para ${selectedMonth}.` });
+    } catch (apiErr) {
+      console.warn('API upload falhou, dados salvos localmente:', apiErr);
+      setMessage({ type: 'success', text: `⚠️ ${tickets.length} tickets salvos localmente. Falha ao salvar no banco.` });
+    }
+
+    setStats(prev => ({ ...prev, tickets: tickets.length }));
+  };
+
+  const handleGlpiSync = async () => {
+    if (!resolvedTeamId) return;
+    if (stats.tickets > 0 && !window.confirm(`Os ${stats.tickets} tickets já salvos em ${selectedMonth} serão substituídos pelos dados atuais do GLPI. Continuar?`)) {
+      return;
+    }
+
+    setLoading(true);
+    setMessage(null);
+    try {
+      const { tickets, grupo } = await glpiAgent.fetchTickets(selectedMonth);
+      if (tickets.length === 0) {
+        setMessage({ type: 'error', text: `Nenhum chamado do grupo ${grupo} encontrado no GLPI para ${selectedMonth}. Nada foi alterado.` });
+        return;
+      }
+      await persistTickets(resolvedTeamId, tickets, 'atualizados direto do GLPI');
+      setLastGlpiSync(new Date().toLocaleString('pt-BR'));
+    } catch (error) {
+      console.error('[GLPI] Falha na sincronização:', error);
+      setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Erro ao consultar o GLPI.' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>, type: 'csv' | 'xlsx') => {
     const file = event.target.files?.[0];
     if (!file || !resolvedTeamId) return;
@@ -66,21 +111,7 @@ export const ImportConfiguration: React.FC = () => {
       if (type === 'csv') {
         const parsedTickets = await parseCSV(file);
         console.log('[Import] Parsed tickets:', parsedTickets);
-
-        // 1. Salva no localStorage (compatibilidade com dashboard atual)
-        saveMonthData(resolvedTeamId, selectedMonth, { tickets: parsedTickets });
-        saveTeamTickets(resolvedTeamId, parsedTickets);
-
-        // 2. Persiste no banco via API
-        try {
-          await teamService.uploadTickets(resolvedTeamId, parsedTickets, selectedMonth);
-          setMessage({ type: 'success', text: `☁️ ${parsedTickets.length} tickets importados e salvos no banco para ${selectedMonth}.` });
-        } catch (apiErr) {
-          console.warn('API upload falhou, dados salvos localmente:', apiErr);
-          setMessage({ type: 'success', text: `⚠️ ${parsedTickets.length} tickets salvos localmente. Falha ao salvar no banco.` });
-        }
-
-        setStats(prev => ({ ...prev, tickets: parsedTickets.length }));
+        await persistTickets(resolvedTeamId, parsedTickets, 'importados');
       } else if (type === 'xlsx') {
         const parsedChamados = await parseXlsx(file);
         console.log('[Import] Parsed chamados:', parsedChamados);
@@ -218,6 +249,43 @@ export const ImportConfiguration: React.FC = () => {
           </div>
         </section>
 
+        {/* GLPI DIRETO DO BANCO */}
+        <section style={{
+          background: 'linear-gradient(135deg, #eff6ff 0%, #ffffff 60%)', padding: '28px 32px', borderRadius: '20px',
+          border: '1px solid #bfdbfe', marginBottom: '24px', boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
+          display: 'flex', alignItems: 'center', gap: '24px', flexWrap: 'wrap'
+        }}>
+          <div style={{ width: '56px', height: '56px', background: '#dbeafe', border: '1px solid #93c5fd', borderRadius: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Database size={28} color="#2563eb" />
+          </div>
+          <div style={{ flex: '1 1 260px' }}>
+            <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: '#0f172a', marginBottom: '6px' }}>Atualizar GLPI direto do banco</h3>
+            <p style={{ fontSize: '0.9rem', color: '#64748b', lineHeight: 1.5, margin: 0 }}>
+              Consulta o banco do GLPI e substitui os tickets de <strong>{selectedMonth}</strong>, sem exportar planilha.
+              Requer VPN e o agente GLPI aberto neste computador.
+            </p>
+            {lastGlpiSync && (
+              <p style={{ fontSize: '0.8rem', color: '#16a34a', marginTop: '8px', marginBottom: 0 }}>Última atualização: {lastGlpiSync}</p>
+            )}
+          </div>
+          <button
+            onClick={handleGlpiSync}
+            disabled={loading}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: '8px',
+              background: loading ? '#93c5fd' : '#2563eb', color: 'white', padding: '12px 24px',
+              borderRadius: '12px', fontWeight: 600, cursor: loading ? 'wait' : 'pointer',
+              border: 'none', transition: 'background 0.2s', flexShrink: 0
+            }}
+            onMouseOver={(e) => { if (!loading) e.currentTarget.style.background = '#1d4ed8'; }}
+            onMouseOut={(e) => { if (!loading) e.currentTarget.style.background = '#2563eb'; }}
+          >
+            <RefreshCw size={18} style={loading ? { animation: 'spin 1s linear infinite' } : undefined} />
+            {loading ? 'Consultando...' : 'Atualizar do GLPI'}
+          </button>
+          <style>{`@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }`}</style>
+        </section>
+
         {/* UPLOAD SECTIONS */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '24px' }}>
 
@@ -282,7 +350,12 @@ export const ImportConfiguration: React.FC = () => {
               boxShadow: '0 1px 2px rgba(0,0,0,0.05)'
             }}>
               {message.type === 'success' ? <CheckCircle size={20} /> : <AlertCircle size={20} />}
-              <span style={{ fontWeight: 500 }}>{message.text}</span>
+              <span style={{ fontWeight: 500 }}>
+                {message.text}
+                {message.text === AGENT_OFFLINE_MSG && AGENT_DOWNLOAD_URL && (
+                  <> Ainda não tem o agente? <a href={AGENT_DOWNLOAD_URL} target="_blank" rel="noreferrer" style={{ color: 'inherit', fontWeight: 700 }}>Baixar agente-glpi.exe</a></>
+                )}
+              </span>
             </div>
           )
         }
