@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { ArrowLeft, Upload, FileSpreadsheet, CheckCircle, AlertCircle, Calendar, Trash, Loader2, Database, RefreshCw } from 'lucide-react';
@@ -6,7 +6,8 @@ import { parseCSV } from '../utils/csvParser';
 import { parseXlsx } from '../utils/xlsxParser';
 import { saveTeamTickets, saveTeamChamados, saveMonthData, loadMonthData } from '../utils/storage';
 import { teamService } from '../services/teamService';
-import { glpiAgent, AGENT_DOWNLOAD_URL, AGENT_OFFLINE_MSG } from '../services/glpiAgent';
+import { glpiAgent, AgentOfflineError } from '../services/glpiAgent';
+import { GlpiAgentSetupModal } from '../components/Upload/GlpiAgentSetupModal';
 import type { Ticket } from '../utils/types';
 
 export const ImportConfiguration: React.FC = () => {
@@ -23,6 +24,7 @@ export const ImportConfiguration: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
   const [lastGlpiSync, setLastGlpiSync] = useState<string | null>(null);
+  const [showAgentSetup, setShowAgentSetup] = useState(false);
 
   // Load stats for selected month when it changes
   useEffect(() => {
@@ -76,12 +78,8 @@ export const ImportConfiguration: React.FC = () => {
     setStats(prev => ({ ...prev, tickets: tickets.length }));
   };
 
-  const handleGlpiSync = async () => {
+  const runGlpiSync = async () => {
     if (!resolvedTeamId) return;
-    if (stats.tickets > 0 && !window.confirm(`Os ${stats.tickets} tickets já salvos em ${selectedMonth} serão substituídos pelos dados atuais do GLPI. Continuar?`)) {
-      return;
-    }
-
     setLoading(true);
     setMessage(null);
     try {
@@ -94,11 +92,37 @@ export const ImportConfiguration: React.FC = () => {
       setLastGlpiSync(new Date().toLocaleString('pt-BR'));
     } catch (error) {
       console.error('[GLPI] Falha na sincronização:', error);
-      setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Erro ao consultar o GLPI.' });
+      if (error instanceof AgentOfflineError) {
+        setShowAgentSetup(true); // o agente fechou no meio do caminho
+        return;
+      }
+      const apiMsg = (error as { response?: { data?: { error?: string } } })?.response?.data?.error;
+      setMessage({ type: 'error', text: apiMsg || (error instanceof Error ? error.message : 'Erro ao consultar o GLPI.') });
     } finally {
       setLoading(false);
     }
   };
+
+  const handleGlpiSync = async () => {
+    if (!resolvedTeamId) return;
+    if (stats.tickets > 0 && !window.confirm(`Os ${stats.tickets} tickets já salvos em ${selectedMonth} serão substituídos pelos dados atuais do GLPI. Continuar?`)) {
+      return;
+    }
+    setMessage(null);
+    if (!(await glpiAgent.isRunning())) {
+      setShowAgentSetup(true); // guia para baixar/abrir o agente; a atualização segue quando ele abrir
+      return;
+    }
+    await runGlpiSync();
+  };
+
+  // Mantém a referência estável para o polling do modal; usa sempre o runGlpiSync mais recente
+  const runGlpiSyncRef = useRef(runGlpiSync);
+  runGlpiSyncRef.current = runGlpiSync;
+  const handleAgentReady = useCallback(() => {
+    setShowAgentSetup(false);
+    runGlpiSyncRef.current();
+  }, []);
 
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>, type: 'csv' | 'xlsx') => {
     const file = event.target.files?.[0];
@@ -262,7 +286,7 @@ export const ImportConfiguration: React.FC = () => {
             <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: '#0f172a', marginBottom: '6px' }}>Atualizar GLPI direto do banco</h3>
             <p style={{ fontSize: '0.9rem', color: '#64748b', lineHeight: 1.5, margin: 0 }}>
               Consulta o banco do GLPI e substitui os tickets de <strong>{selectedMonth}</strong>, sem exportar planilha.
-              Requer VPN e o agente GLPI aberto neste computador.
+              Requer VPN e o agente GLPI aberto neste computador. Se ele não estiver aberto, mostramos como baixar e abrir.
             </p>
             {lastGlpiSync && (
               <p style={{ fontSize: '0.8rem', color: '#16a34a', marginTop: '8px', marginBottom: 0 }}>Última atualização: {lastGlpiSync}</p>
@@ -285,6 +309,10 @@ export const ImportConfiguration: React.FC = () => {
           </button>
           <style>{`@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }`}</style>
         </section>
+
+        {showAgentSetup && (
+          <GlpiAgentSetupModal onClose={() => setShowAgentSetup(false)} onReady={handleAgentReady} />
+        )}
 
         {/* UPLOAD SECTIONS */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '24px' }}>
@@ -350,12 +378,7 @@ export const ImportConfiguration: React.FC = () => {
               boxShadow: '0 1px 2px rgba(0,0,0,0.05)'
             }}>
               {message.type === 'success' ? <CheckCircle size={20} /> : <AlertCircle size={20} />}
-              <span style={{ fontWeight: 500 }}>
-                {message.text}
-                {message.text === AGENT_OFFLINE_MSG && AGENT_DOWNLOAD_URL && (
-                  <> Ainda não tem o agente? <a href={AGENT_DOWNLOAD_URL} target="_blank" rel="noreferrer" style={{ color: 'inherit', fontWeight: 700 }}>Baixar agente-glpi.exe</a></>
-                )}
-              </span>
+              <span style={{ fontWeight: 500 }}>{message.text}</span>
             </div>
           )
         }

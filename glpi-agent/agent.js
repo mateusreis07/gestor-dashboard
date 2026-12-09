@@ -6,60 +6,62 @@
 // exportado do GLPI. O painel então salva os dados pelo fluxo de upload que já
 // existe, então todos os gráficos continuam funcionando igual.
 //
+// O agente NÃO guarda senha: o painel obtém a configuração do GLPI na API
+// (só para usuários logados) e a envia em cada consulta. Por isso o .exe pode
+// ser distribuído por um link público.
+//
 // Endpoints:
-//   GET /status               -> verifica a conexão com o GLPI
-//   GET /tickets?mes=YYYY-MM  -> chamados do grupo abertos no mês
+//   GET  /status   -> confirma que o agente está aberto (usado pelo painel para detectá-lo)
+//   POST /tickets  -> { mes: 'YYYY-MM', grupo, db: { host, port, user, password } }
 // ---------------------------------------------------------------------------
 const http = require('http');
 const path = require('path');
 const mysql = require('mysql2/promise');
+
+const VERSAO = '2.0.0';
 
 // Quando roda como .exe, a pasta de referência é a do executável
 let isExe = false;
 try { isExe = require('node:sea').isSea(); } catch { /* Node sem suporte a SEA */ }
 const baseDir = isExe ? path.dirname(process.execPath) : __dirname;
 
-// Configuração: um .env ao lado do agente (opcional) tem prioridade sobre a embutida no .exe pelo build
+// .env opcional (útil em desenvolvimento): AGENT_PORT, ALLOWED_ORIGINS e GLPI_* como padrão
 require('dotenv').config({ path: path.join(baseDir, '.env'), quiet: true });
-// eslint-disable-next-line no-undef
-const EMBUTIDA = typeof __EMBEDDED_CONFIG__ !== 'undefined' ? __EMBEDDED_CONFIG__ : {};
-const cfg = (chave, padrao) => process.env[chave] || EMBUTIDA[chave] || padrao;
 
-const PORT = Number(cfg('AGENT_PORT', 3335));
-const GRUPO = cfg('GLPI_GRUPO', 'residentes_SAJMP');
-
-// Encerra mostrando o erro; no .exe espera um Enter para a janela não fechar antes da pessoa ler
-const encerrarComErro = (msg) => {
-  console.error(`\n[ERRO] ${msg}\n`);
-  if (!isExe) process.exit(1);
-  console.log('Pressione Enter para fechar...');
-  process.stdin.resume();
-  process.stdin.once('data', () => process.exit(1));
-};
-
-const faltando = ['GLPI_DB_HOST', 'GLPI_DB_USER', 'GLPI_DB_PASSWORD'].filter(v => !cfg(v));
-
-const pool = mysql.createPool({
-  host: cfg('GLPI_DB_HOST'),
-  port: Number(cfg('GLPI_DB_PORT', 3306)),
-  user: cfg('GLPI_DB_USER'),
-  password: cfg('GLPI_DB_PASSWORD'),
-  connectionLimit: 3,
-  connectTimeout: 10000,
-  dateStrings: true // datas como texto "YYYY-MM-DD HH:MM:SS" (horário local do GLPI), sem conversão de fuso
-});
+const PORT = Number(process.env.AGENT_PORT) || 3335;
+const MAX_BODY = 64 * 1024;
 
 // Origens permitidas; aceita curinga, ex.: https://gestor-*.vercel.app
-const allowedOrigins = cfg('ALLOWED_ORIGINS', 'http://localhost:5173,https://gestor-dashboard.vercel.app')
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,https://gestor-dashboard.vercel.app')
   .split(',').map(s => s.trim()).filter(Boolean)
   .map(o => new RegExp('^' + o.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*') + '$'));
 const isAllowed = (origin) => !!origin && allowedOrigins.some(re => re.test(origin));
+
+// Um pool por configuração de banco recebida (na prática, sempre a mesma)
+const pools = new Map();
+const getPool = (db) => {
+  const key = `${db.user}@${db.host}:${db.port}`;
+  const atual = pools.get(key);
+  if (atual && atual.password === db.password) return atual.pool;
+  if (atual) atual.pool.end().catch(() => {});
+  const pool = mysql.createPool({
+    host: db.host,
+    port: Number(db.port) || 3306,
+    user: db.user,
+    password: db.password,
+    connectionLimit: 3,
+    connectTimeout: 10000,
+    dateStrings: true // datas como texto "YYYY-MM-DD HH:MM:SS" (horário local do GLPI), sem conversão de fuso
+  });
+  pools.set(key, { pool, password: db.password });
+  return pool;
+};
 
 // "2026-11-03 14:25:10" -> "2026-11-03T14:25:00.000Z"
 // Mesmo formato que o backend gera ao importar o CSV (hora local gravada como UTC, sem segundos)
 const toPanelDate = (s) => (s ? `${s.slice(0, 10)}T${s.slice(11, 16)}:00.000Z` : '');
 
-const buscarTickets = async (mes) => {
+const buscarTickets = async (pool, grupo, mes) => {
   const [ano, m] = mes.split('-').map(Number);
   const inicio = `${mes}-01 00:00:00`;
   const fim = m === 12 ? `${ano + 1}-01-01 00:00:00` : `${ano}-${String(m + 1).padStart(2, '0')}-01 00:00:00`;
@@ -72,7 +74,7 @@ const buscarTickets = async (mes) => {
       WHERE \`Atribuído - Grupo técnico\` = ?
         AND \`Data de abertura\` >= ? AND \`Data de abertura\` < ?
       ORDER BY ID`,
-    [GRUPO, inicio, fim]
+    [grupo, inicio, fim]
   );
 
   // A view repete o chamado uma vez por técnico atribuído: agrupa por ID e junta os técnicos
@@ -106,46 +108,75 @@ const send = (res, status, body) => {
   res.end(JSON.stringify(body));
 };
 
+const lerJson = (req) => new Promise((resolve, reject) => {
+  let data = '';
+  req.on('data', (chunk) => {
+    data += chunk;
+    if (data.length > MAX_BODY) { reject(new Error('Requisição muito grande')); req.destroy(); }
+  });
+  req.on('end', () => { try { resolve(JSON.parse(data || '{}')); } catch { reject(new Error('JSON inválido')); } });
+  req.on('error', reject);
+});
+
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
   if (origin) {
     if (!isAllowed(origin)) {
-      console.warn(`[BLOQUEADO] Origem não permitida: ${origin} (ajuste ALLOWED_ORIGINS no .env)`);
+      console.warn(`[BLOQUEADO] Origem não permitida: ${origin}`);
       return send(res, 403, { error: `Origem não permitida: ${origin}` });
     }
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     // Necessário para o Chrome/Edge permitirem um site público chamar o localhost
     res.setHeader('Access-Control-Allow-Private-Network', 'true');
   }
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-  if (req.method !== 'GET') return send(res, 405, { error: 'Método não permitido' });
 
   const url = new URL(req.url, `http://localhost:${PORT}`);
   try {
-    if (url.pathname === '/status') {
-      await pool.query('SELECT 1');
-      return send(res, 200, { ok: true, grupo: GRUPO });
+    if (url.pathname === '/status' && req.method === 'GET') {
+      return send(res, 200, { ok: true, versao: VERSAO });
     }
 
-    if (url.pathname === '/tickets') {
-      const mes = url.searchParams.get('mes') || '';
+    if (url.pathname === '/tickets' && req.method === 'POST') {
+      const body = await lerJson(req);
+      const mes = String(body.mes || '');
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)) return send(res, 400, { error: 'Parâmetro mes inválido (use YYYY-MM)' });
+
+      // Configuração enviada pelo painel; .env local serve de padrão em desenvolvimento
+      const db = {
+        host: body.db?.host || process.env.GLPI_DB_HOST,
+        port: body.db?.port || process.env.GLPI_DB_PORT || 3306,
+        user: body.db?.user || process.env.GLPI_DB_USER,
+        password: body.db?.password || process.env.GLPI_DB_PASSWORD
+      };
+      const grupo = body.grupo || process.env.GLPI_GRUPO || 'residentes_SAJMP';
+      if (!db.host || !db.user || !db.password) return send(res, 400, { error: 'Configuração do banco do GLPI não informada.' });
+
       const inicio = Date.now();
-      const tickets = await buscarTickets(mes);
-      console.log(`[GLPI] ${mes}: ${tickets.length} chamados do grupo ${GRUPO} (${Date.now() - inicio} ms)`);
-      return send(res, 200, { mes, grupo: GRUPO, total: tickets.length, tickets });
+      const tickets = await buscarTickets(getPool(db), grupo, mes);
+      console.log(`[GLPI] ${new Date().toLocaleTimeString('pt-BR')} ${mes}: ${tickets.length} chamados do grupo ${grupo} (${Date.now() - inicio} ms)`);
+      return send(res, 200, { mes, grupo, total: tickets.length, tickets });
     }
 
     return send(res, 404, { error: 'Rota não encontrada' });
   } catch (err) {
     console.error('[ERRO]', err.code || '', err.message);
-    const semRede = ['ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENOTFOUND'].includes(err.code);
-    return send(res, 502, { error: semRede ? 'Não foi possível conectar ao banco do GLPI. Verifique a VPN.' : `Erro ao consultar o GLPI: ${err.message}` });
+    const semRede = ['ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENOTFOUND', 'ENETUNREACH'].includes(err.code);
+    return send(res, 502, { error: semRede ? 'Não foi possível conectar ao banco do GLPI. Verifique se está conectado na VPN.' : `Erro ao consultar o GLPI: ${err.message}` });
   }
 });
+
+// Encerra mostrando o erro; no .exe espera um Enter para a janela não fechar antes da pessoa ler
+const encerrarComErro = (msg) => {
+  console.error(`\n[ERRO] ${msg}\n`);
+  if (!isExe) process.exit(1);
+  console.log('Pressione Enter para fechar...');
+  process.stdin.resume();
+  process.stdin.once('data', () => process.exit(1));
+};
 
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {
@@ -156,12 +187,14 @@ server.on('error', (err) => {
 });
 
 // Escuta só na própria máquina: os dados não ficam expostos na rede
-if (faltando.length) {
-  encerrarComErro(`Configuração ausente: ${faltando.join(', ')}. Crie um .env a partir do .env.example.`);
-} else server.listen(PORT, '127.0.0.1', () => {
+server.listen(PORT, '127.0.0.1', () => {
+  process.title = 'Agente GLPI - Painel Gestor';
   console.log('===================================================');
-  console.log(`  Agente GLPI rodando em http://localhost:${PORT}`);
-  console.log(`  Grupo técnico: ${GRUPO}`);
-  console.log('  Mantenha esta janela aberta enquanto usar o painel.');
+  console.log(`  Agente GLPI v${VERSAO} rodando`);
+  console.log('');
+  console.log('  Pronto! Volte ao painel no navegador e clique em');
+  console.log('  "Atualizar do GLPI".');
+  console.log('');
+  console.log('  Mantenha esta janela aberta (pode minimizar).');
   console.log('===================================================');
 });

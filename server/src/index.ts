@@ -8,6 +8,7 @@ import teamsRoutes from './routes/teamsRoutes';
 import corporateRoutes from './routes/corporateRoutes';
 import insightsRoutes from './routes/insightsRoutes';
 import healthScoreRoutes from './routes/healthScoreRoutes';
+import glpiRoutes from './routes/glpiRoutes';
 import { prisma } from './prisma';
 
 dotenv.config();
@@ -32,6 +33,7 @@ app.use('/api/teams', insightsRoutes);
 app.use('/api/teams', healthScoreRoutes);
 app.use('/api/manager/teams', teamsRoutes);
 app.use('/api/corporate', corporateRoutes);
+app.use('/api/glpi', glpiRoutes);
 
 // Keep-alive: chamado por cron externo (cron-job.org) para evitar a pausa do Supabase free tier
 app.get('/api/keepalive', async (req, res) => {
