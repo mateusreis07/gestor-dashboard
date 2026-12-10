@@ -2,7 +2,7 @@ import { exportDashboardToPDF } from '../utils/pdfExport';
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { Building2, Briefcase, Calendar, Edit, Save, X, Trash2, Plus, ArrowLeft, GraduationCap, LayoutDashboard, Settings, LogOut, BarChart2, Loader2, FileDown, RefreshCw } from 'lucide-react';
+import { Building2, Briefcase, Calendar, Edit, Save, X, Trash2, Plus, ArrowLeft, GraduationCap, LayoutDashboard, Settings, LogOut, BarChart2, Loader2, FileDown, RefreshCw, Radio } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, LabelList, Cell } from 'recharts';
 import { loadCorporateData, saveCorporateData } from '../utils/corporateData';
 import { corporateService } from '../services/corporateService';
@@ -416,6 +416,12 @@ export function CorporateDashboard() {
               className={`${styles.tabButton} ${styles.active}`}>
               <Building2 size={20} />
               Dados Institucionais
+            </button>
+            <button
+              onClick={() => navigate(role === 'MANAGER' ? (teamId ? `/app/team/${teamId}/monitoramento` : '/app/overview') : '/app/monitoramento')}
+              className={styles.tabButton}>
+              <Radio size={20} />
+              Monitoramento
             </button>
           </div>
         </main>

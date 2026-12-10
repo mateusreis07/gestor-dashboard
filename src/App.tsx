@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
+import { MonitorProvider } from './context/MonitorContext';
 import { ProtectedRoute } from './components/Auth/ProtectedRoute';
 import { RootRedirect } from './pages/RootRedirect';
 import { Welcome } from './pages/Welcome';
@@ -19,6 +20,7 @@ function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
+        <MonitorProvider>
         <Routes>
           {/* Public Routes */}
           <Route path="/" element={<Navigate to="/welcome" replace />} />
@@ -43,6 +45,16 @@ function App() {
             </ProtectedRoute>
           } />
           <Route path="/app/team/:teamId/indicadores" element={
+            <ProtectedRoute>
+              <TeamDashboard />
+            </ProtectedRoute>
+          } />
+          <Route path="/app/team/:teamId/monitoramento" element={
+            <ProtectedRoute>
+              <TeamDashboard />
+            </ProtectedRoute>
+          } />
+          <Route path="/app/monitoramento" element={
             <ProtectedRoute>
               <TeamDashboard />
             </ProtectedRoute>
@@ -91,6 +103,7 @@ function App() {
           {/* Catch-all */}
           <Route path="*" element={<RootRedirect />} />
         </Routes>
+        </MonitorProvider>
       </AuthProvider>
     </BrowserRouter>
   );

@@ -17,6 +17,13 @@ O mesmo agente também preenche (a partir da versão 2.1.0):
 
 Se o agente aberto for de uma versão antiga, o painel pede para fechá-lo e baixar a versão nova.
 
+A partir da versão 2.3.0 o agente também roda as consultas do **Monitor SAJMP** (aba **Monitoramento** do painel do time), que substitui o antigo `MonitorSAJMP.exe`:
+
+- As consultas rodam com sessão **somente leitura** e tempo limite, com o usuário do SIGPA de quem está monitorando.
+- O SQL de cada verificação fica no gestor (editável pela tela) e é enviado ao agente a cada consulta.
+- Histórico, casos acompanhados, estado dos alertas e a trava de "quem está monitorando" ficam no banco do gestor, compartilhados pelo time.
+- O alerta no Teams sai do servidor do gestor (variável `MONITOR_TEAMS_WEBHOOK` na Vercel); o link do webhook não fica no agente nem no código.
+
 ## Como funciona
 
 O painel roda na Vercel, que não tem acesso ao banco do GLPI (`192.168.164.100`, disponível só pela VPN).

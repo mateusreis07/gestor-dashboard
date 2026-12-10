@@ -20,13 +20,14 @@ import { getStatusStats, getFuncionalidadeStats, filterChamadosByDateRange } fro
 import { getAvailableMonths, loadMonthData, loadTeams } from '../utils/storage';
 import { teamService } from '../services/teamService';
 import type { Ticket, Team, Chamado } from '../utils/types';
-import { ArrowLeft, LogOut, LayoutDashboard, Edit2, Star, ClipboardList, Ticket as TicketIcon, Heart, Share2, Calendar, Settings, Building2, FolderKanban, GraduationCap, BarChart2, Loader2, FileDown, Sparkles, HeartPulse } from 'lucide-react';
+import { ArrowLeft, LogOut, LayoutDashboard, Edit2, Star, ClipboardList, Ticket as TicketIcon, Heart, Share2, Calendar, Settings, Building2, FolderKanban, GraduationCap, BarChart2, Loader2, FileDown, Sparkles, HeartPulse, Radio } from 'lucide-react';
 import { exportDashboardToPDF } from '../utils/pdfExport';
 import { HealthScoreGauge } from '../components/Dashboard/HealthScoreGauge';
 import { HealthScoreInsights } from '../components/Dashboard/HealthScoreInsights';
 import InsightsPanel from '../components/Dashboard/InsightsPanel';
 import styles from './TeamDashboard.module.css';
 import { IndicadoresPainel } from '../components/Indicadores/IndicadoresPainel';
+import { MonitoramentoTab } from '../components/Monitor/MonitoramentoTab';
 
 export function TeamDashboard() {
     const { teamId } = useParams<{ teamId: string }>();
@@ -36,13 +37,16 @@ export function TeamDashboard() {
 
     // Determine default tab from URL path
     const isIndicadoresPath = location.pathname.includes('/indicadores');
+    const isMonitoramentoPath = location.pathname.includes('/monitoramento');
     // const isHealthScorePath = location.pathname.includes('/health-score') && !location.pathname.includes('/health-config');
-    const [activeTab, setActiveTab] = useState<'geral' | 'indicadores' | 'health-score'>(isIndicadoresPath ? 'indicadores' : 'geral');
+    const [activeTab, setActiveTab] = useState<'geral' | 'indicadores' | 'health-score' | 'monitoramento'>(isIndicadoresPath ? 'indicadores' : isMonitoramentoPath ? 'monitoramento' : 'geral');
 
     // Sync state if URL changes externally
     useEffect(() => {
         if (location.pathname.includes('/indicadores')) {
             setActiveTab('indicadores');
+        } else if (location.pathname.includes('/monitoramento')) {
+            setActiveTab('monitoramento');
         } else {
             setActiveTab('geral');
         }
@@ -633,6 +637,12 @@ export function TeamDashboard() {
                                 <Building2 size={20} />
                                 Dados Institucionais
                             </button>
+                            <button
+                                onClick={() => { setActiveTab('monitoramento'); navigate(teamId ? `/app/team/${teamId}/monitoramento` : '/app/monitoramento'); }}
+                                className={`${styles.tabButton} ${activeTab === 'monitoramento' ? styles.active : ''}`}>
+                                <Radio size={20} />
+                                Monitoramento
+                            </button>
                             {/* Temporarily hidden - Not fully implemented
                             <button
                                 onClick={() => { setActiveTab('health-score'); navigate(teamId ? `/app/team/${teamId}/health-score` : '/app/health-score'); }}
@@ -1068,6 +1078,8 @@ export function TeamDashboard() {
 
 
                         </>
+                    ) : activeTab === 'monitoramento' ? (
+                        <MonitoramentoTab teamId={currentTeam.id} />
                     ) : activeTab === 'indicadores' ? (
                         <div className="pdf-page-section">
                             {isExporting && (

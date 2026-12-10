@@ -1,6 +1,7 @@
 import api from './api';
 import type { Ticket } from '../utils/types';
 import type { DadosIndicadores, PainelSigpa, SnapshotEvolucao } from './indicadoresService';
+import type { ResultadoAgente } from './monitorService';
 
 // Agente local (pasta glpi-agent/) que consulta os bancos do GLPI e do SIGPA pela VPN.
 // Roda na máquina do usuário, por isso o endereço é localhost.
@@ -15,6 +16,8 @@ export const AGENT_DOWNLOAD_URL: string =
 export const AGENT_VERSION_SIGPA = '2.1.0';
 // Versão do agente que monta o painel de indicadores (igual ao painel público)
 export const AGENT_VERSION_PAINEL = '2.2.0';
+// Versão do agente que roda as verificações do Monitor SAJMP
+export const AGENT_VERSION_MONITOR = '2.3.0';
 
 // O agente não está aberto neste computador (ou ainda não foi baixado)
 export class AgentOfflineError extends Error {
@@ -108,6 +111,10 @@ export const glpiAgent = {
     const config = await getGlpiConfig();
     return postAgent<{ periodo: { ano: number; mes: number }; dados: DadosIndicadores }>('/indicadores', { mes: month, ...config, sigpa, ...team });
   },
+
+  // Monitor SAJMP: roda as verificações no SIGPA (sessão somente leitura, no agente)
+  runMonitorChecks: (verificacoes: { nome: string; sql: string; campoLotacao?: string }[], sigpa: SigpaCredentials) =>
+    postAgent<{ resultados: ResultadoAgente[] }>('/monitor/consultar', { verificacoes, sigpa, timeoutS: 120 }),
 
   // Evolução total de um painel do SIGPA (desde a implantação até o último mês completo)
   fetchSigpaEvolution: (painel: PainelSigpa, sigpa: SigpaCredentials) =>

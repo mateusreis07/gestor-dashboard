@@ -17,14 +17,16 @@
 //   POST /sigpa/indicadores     -> { ano: 'YYYY', sigpa: { user, password } }  indicadores do SIGPA mês a mês
 //   POST /indicadores           -> { mes: 'YYYY-MM', grupo, db, sigpa, analistas, excluirRequerentes }  painel do mês
 //   POST /sigpa/evolucao        -> { painel, sigpa }  evolução total de um painel do SIGPA
+//   POST /monitor/consultar     -> { sigpa, verificacoes: [{ nome, sql, campoLotacao }], timeoutS }  Monitor SAJMP
 // ---------------------------------------------------------------------------
 const http = require('http');
 const path = require('path');
 const mysql = require('mysql2/promise');
 const sigpa = require('./sigpa');
 const indicadoresGlpi = require('./indicadores-glpi');
+const monitor = require('./monitor');
 
-const VERSAO = '2.2.0';
+const VERSAO = '2.3.0';
 
 // Quando roda como .exe, a pasta de referência é a do executável
 let isExe = false;
@@ -35,7 +37,7 @@ const baseDir = isExe ? path.dirname(process.execPath) : __dirname;
 require('dotenv').config({ path: path.join(baseDir, '.env'), quiet: true });
 
 const PORT = Number(process.env.AGENT_PORT) || 3335;
-const MAX_BODY = 64 * 1024;
+const MAX_BODY = 1024 * 1024; // SQL das verificações do monitor
 
 // Origens permitidas; aceita curinga, ex.: https://gestor-*.vercel.app
 const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,https://gestor-dashboard.vercel.app')
@@ -237,6 +239,20 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, evolucao);
     }
 
+    // Monitor SAJMP: roda as verificações (SQL do gestor) com sessão somente leitura
+    if (url.pathname === '/monitor/consultar' && req.method === 'POST') {
+      const body = await lerJson(req);
+      const cred = body.sigpa || {};
+      if (!cred.user || !cred.password) return send(res, 401, { error: 'Informe seu usuário e senha do SIGPA.' });
+      const verificacoes = Array.isArray(body.verificacoes) ? body.verificacoes.filter(v => v && v.nome && v.sql) : [];
+      if (!verificacoes.length) return send(res, 400, { error: 'Nenhuma verificação informada.' });
+
+      const inicio = Date.now();
+      const resultados = await monitor.executar(cred, verificacoes, body.timeoutS);
+      console.log(`[MONITOR] ${new Date().toLocaleTimeString('pt-BR')} ${resultados.map(r => `${r.nome.slice(0, 30)}: ${r.erro ? 'erro' : r.quantidade}`).join(' | ')} (${((Date.now() - inicio) / 1000).toFixed(1)} s)`);
+      return send(res, 200, { resultados });
+    }
+
     if (url.pathname === '/sigpa/indicadores' && req.method === 'POST') {
       const body = await lerJson(req);
       if (!anoValido(body.ano)) return send(res, 400, { error: 'Parâmetro ano inválido (use YYYY)' });
@@ -252,7 +268,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 404, { error: 'Rota não encontrada' });
   } catch (err) {
     console.error('[ERRO]', err.code || '', err.message);
-    const banco = err.banco || (url.pathname.startsWith('/sigpa') ? 'SIGPA' : 'GLPI');
+    const banco = err.banco || (url.pathname.startsWith('/sigpa') || url.pathname.startsWith('/monitor') ? 'SIGPA' : 'GLPI');
     // 28P01/28000: usuário ou senha do PostgreSQL (SIGPA) inválidos
     if (['28P01', '28000'].includes(err.code)) return send(res, 401, { error: 'Usuário ou senha do SIGPA inválidos.', banco: 'SIGPA' });
     const semRede = ['ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENOTFOUND', 'ENETUNREACH'].includes(err.code)

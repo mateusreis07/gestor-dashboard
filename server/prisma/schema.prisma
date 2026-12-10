@@ -145,3 +145,114 @@ enum UserRole {
   MANAGER
   TEAM
 }
+
+// ---------------------------------------------------------------------------
+// Monitor SAJMP (aba Monitoramento): consultas no SIGPA a cada ciclo, alertas no
+// Teams e acompanhamento dos casos. Tudo por time (teamId = id do usuário do time).
+// ---------------------------------------------------------------------------
+
+// Configuração geral do monitor do time + estado dos alertas (o que está em alerta e desde quando)
+model MonitorConfig {
+  teamId       String   @id
+  intervaloMin Int      @default(30)
+  horario      Json // { inicio: "07:30", fim: "18:30", dias_semana: [0..4] } (0 = segunda)
+  glpi         Json? // parâmetros do registro no GLPI (categoria, origem, grupo...)
+  estado       Json     @default("{}") // { [verificacao]: { status, desde }, _conexao: "ok"|"falha" }
+  updatedAt    DateTime @updatedAt
+}
+
+// Cada verificação (consulta SQL + limite + ação)
+model MonitorVerificacao {
+  id           String   @id @default(uuid())
+  teamId       String
+  ordem        Int
+  nome         String
+  arquivo      String?
+  descricao    String   @default("")
+  acao         String   @default("")
+  sql          String
+  limite       Int      @default(1)
+  tipoLimite   String   @default("maximo") // "maximo" | "minimo"
+  ativa        Boolean  @default(true)
+  camposAlerta Json? // { coluna: rótulo } listados no alerta do Teams
+  registroGlpi Json? // regras do registro no GLPI (acao, modo, campos_chave...)
+  updatedAt    DateTime @updatedAt
+
+  @@unique([teamId, nome])
+  @@index([teamId, ordem])
+}
+
+// Último resultado de cada verificação (o que a tela mostra, inclusive para o gestor)
+model MonitorResultado {
+  id           String   @id @default(uuid())
+  teamId       String
+  verificacao  String
+  quantidade   Int?
+  status       String // OK | ALERTA | ERRO_CONSULTA
+  erro         String   @default("")
+  duracaoMs    Int      @default(0)
+  origem       String // "monitor" | "consulta avulsa"
+  executadoEm  DateTime
+  colunas      Json
+  linhas       Json // até 2000 linhas
+  executadoPor String   @default("")
+
+  @@unique([teamId, verificacao])
+}
+
+// Histórico de todos os ciclos oficiais (inclusive quando está tudo OK)
+model MonitorHistorico {
+  id          String   @id @default(uuid())
+  teamId      String
+  executadoEm DateTime
+  responsavel String
+  verificacao String
+  quantidade  Int?
+  limite      Int
+  status      String
+  duracaoMs   Int      @default(0)
+  erro        String   @default("")
+
+  @@index([teamId, executadoEm])
+}
+
+// Linhas das verificações em alerta (para análise posterior)
+model MonitorDetalhe {
+  id          String   @id @default(uuid())
+  teamId      String
+  executadoEm DateTime
+  verificacao String
+  linhas      Json // até 200 linhas
+
+  @@index([teamId, executadoEm])
+}
+
+// Casos acompanhados (processo + lotação) até sumirem da consulta: base do registro no GLPI
+model MonitorCaso {
+  id            String    @id @default(uuid())
+  teamId        String
+  verificacao   String
+  chave         String
+  lotacao       String    @default("")
+  processo      String    @default("")
+  dataCaso      String?
+  vistoPrimeiro DateTime
+  vistoUltimo   DateTime
+  resolvidoEm   DateTime?
+  sumiuEm       DateTime?
+  expirou       Boolean   @default(false)
+  registrado    Json? // { chamado, em, por }
+  n2            Json? // { em, por, chamado }
+
+  @@unique([teamId, verificacao, chave])
+  @@index([teamId, verificacao])
+}
+
+// Quem está monitorando agora (uma aba por vez); vence sem sinal
+model MonitorTrava {
+  teamId String   @id
+  dono   String // identificador da aba (pessoa + sessão)
+  nome   String // nome exibido
+  desde  DateTime
+  sinal  DateTime
+}
