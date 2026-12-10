@@ -8,17 +8,21 @@ const router = express.Router();
 
 const PAINEIS_SIGPA = ['documentosEmitidos', 'novosExtrajudiciais', 'movimentosTaxonomicos', 'evolucaoPeticionamento'];
 
+// Token do Blob lido pelo painel público. O nome depende do prefixo escolhido ao conectar o
+// Storage na Vercel (padrão BLOB_; neste projeto foi conectado com o prefixo BLOB_MPPA_).
+const blobToken = () => process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_MPPA_READ_WRITE_TOKEN;
+
 const blobOptions = () => ({
   access: 'public' as const,
   allowOverwrite: true,
-  token: process.env.BLOB_READ_WRITE_TOKEN,
+  token: blobToken(),
   contentType: 'application/json',
   cacheControlMaxAge: 60
 });
 
 const semToken = (res: express.Response) => {
-  if (process.env.BLOB_READ_WRITE_TOKEN) return false;
-  res.status(503).json({ error: 'Publicação não configurada no servidor (variável BLOB_READ_WRITE_TOKEN).' });
+  if (blobToken()) return false;
+  res.status(503).json({ error: 'Publicação não configurada no servidor (variável BLOB_READ_WRITE_TOKEN ou BLOB_MPPA_READ_WRITE_TOKEN).' });
   return true;
 };
 
@@ -43,7 +47,7 @@ router.post('/publicar', authMiddleware, async (req, res) => {
     const meses: { ano: number; mes: number; chave: string; atualizadoEm: string }[] = [];
     let cursor: string | undefined;
     do {
-      const result = await list({ prefix: 'snapshot/meses/', cursor, token: process.env.BLOB_READ_WRITE_TOKEN });
+      const result = await list({ prefix: 'snapshot/meses/', cursor, token: blobToken() });
       for (const blob of result.blobs) {
         const match = blob.pathname.match(/(\d{4})-(\d{2})\.json$/);
         if (!match) continue;
