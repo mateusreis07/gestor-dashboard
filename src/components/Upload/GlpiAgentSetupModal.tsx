@@ -6,6 +6,10 @@ interface Props {
   onClose: () => void;
   // chamado assim que o agente for detectado
   onReady: () => void;
+  // versão mínima exigida pela ação (ex.: consultas do SIGPA)
+  minVersion?: string;
+  // já existe um agente aberto, mas numa versão antiga
+  outdated?: boolean;
 }
 
 const POLL_MS = 2000;
@@ -29,7 +33,7 @@ const Kbd: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <strong style={{ background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '1px 6px', color: '#0f172a', whiteSpace: 'nowrap' }}>{children}</strong>
 );
 
-export const GlpiAgentSetupModal: React.FC<Props> = ({ onClose, onReady }) => {
+export const GlpiAgentSetupModal: React.FC<Props> = ({ onClose, onReady, minVersion, outdated }) => {
   const [found, setFound] = useState(false);
 
   // Fica verificando se o agente abriu; quando abrir, segue sozinho com a atualização
@@ -37,7 +41,7 @@ export const GlpiAgentSetupModal: React.FC<Props> = ({ onClose, onReady }) => {
     let active = true;
     const check = async () => {
       if (!active) return;
-      if (await glpiAgent.isRunning()) {
+      if (await glpiAgent.isRunning(minVersion)) {
         if (!active) return;
         setFound(true);
         setTimeout(() => active && onReady(), 900);
@@ -47,7 +51,7 @@ export const GlpiAgentSetupModal: React.FC<Props> = ({ onClose, onReady }) => {
     };
     let timer = window.setTimeout(check, POLL_MS);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [onReady]);
+  }, [onReady, minVersion]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -67,11 +71,20 @@ export const GlpiAgentSetupModal: React.FC<Props> = ({ onClose, onReady }) => {
       >
         <div style={{ padding: '24px 28px 8px', display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
           <div style={{ flex: 1 }}>
-            <h2 id="glpi-agent-title" style={{ fontSize: '1.25rem', fontWeight: 700, color: '#0f172a', margin: 0 }}>Abra o Agente GLPI</h2>
-            <p style={{ fontSize: '0.9rem', color: '#64748b', margin: '6px 0 0', lineHeight: 1.5 }}>
-              Para buscar os dados direto do GLPI, este computador precisa estar na <strong>VPN</strong> e com o agente aberto.
-              Já usou antes? É só abrir o <Kbd>agente-glpi.exe</Kbd> de novo (passo 2).
-            </p>
+            <h2 id="glpi-agent-title" style={{ fontSize: '1.25rem', fontWeight: 700, color: '#0f172a', margin: 0 }}>
+              {outdated ? 'Atualize o Agente GLPI' : 'Abra o Agente GLPI'}
+            </h2>
+            {outdated ? (
+              <p style={{ fontSize: '0.9rem', color: '#64748b', margin: '6px 0 0', lineHeight: 1.5 }}>
+                O agente aberto neste computador é de uma versão antiga e não faz esta consulta.
+                <strong> Feche a janela preta do agente</strong> e baixe a versão nova abaixo (substitua o arquivo antigo).
+              </p>
+            ) : (
+              <p style={{ fontSize: '0.9rem', color: '#64748b', margin: '6px 0 0', lineHeight: 1.5 }}>
+                Para buscar os dados direto do GLPI e do SIGPA, este computador precisa estar na <strong>VPN</strong> e com o agente aberto.
+                Já usou antes? É só abrir o <Kbd>agente-glpi.exe</Kbd> de novo (passo 2).
+              </p>
+            )}
           </div>
           <button onClick={onClose} title="Fechar" style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', padding: '4px' }}>
             <X size={20} />
@@ -79,7 +92,7 @@ export const GlpiAgentSetupModal: React.FC<Props> = ({ onClose, onReady }) => {
         </div>
 
         <ol style={{ listStyle: 'none', margin: 0, padding: '8px 28px' }}>
-          <Step n={1} icon={<Download size={16} />} title="Baixe o agente (só na primeira vez)">
+          <Step n={1} icon={<Download size={16} />} title={outdated ? 'Baixe a versão nova do agente' : 'Baixe o agente (só na primeira vez)'}>
             <a
               href={AGENT_DOWNLOAD_URL}
               style={{

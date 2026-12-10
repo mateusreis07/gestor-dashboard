@@ -24,6 +24,7 @@ const run = async () => {
     target: 'node22',
     format: 'cjs',
     outfile: path.join(dist, 'agent.bundle.js'),
+    external: ['pg-native'], // dependência opcional do pg, não usada
     logLevel: 'warning'
   });
 

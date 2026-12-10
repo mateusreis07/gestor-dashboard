@@ -11,14 +11,20 @@
 // ser distribuído por um link público.
 //
 // Endpoints:
-//   GET  /status   -> confirma que o agente está aberto (usado pelo painel para detectá-lo)
-//   POST /tickets  -> { mes: 'YYYY-MM', grupo, db: { host, port, user, password } }
+//   GET  /status                -> confirma que o agente está aberto (usado pelo painel para detectá-lo)
+//   POST /tickets               -> { mes: 'YYYY-MM', grupo, db: { host, port, user, password } }
+//   POST /glpi/chamados-por-mes -> { ano: 'YYYY', grupo, db }  total de chamados do grupo mês a mês
+//   POST /sigpa/indicadores     -> { ano: 'YYYY', sigpa: { user, password } }  indicadores do SIGPA mês a mês
+//   POST /indicadores           -> { mes: 'YYYY-MM', grupo, db, sigpa, analistas, excluirRequerentes }  painel do mês
+//   POST /sigpa/evolucao        -> { painel, sigpa }  evolução total de um painel do SIGPA
 // ---------------------------------------------------------------------------
 const http = require('http');
 const path = require('path');
 const mysql = require('mysql2/promise');
+const sigpa = require('./sigpa');
+const indicadoresGlpi = require('./indicadores-glpi');
 
-const VERSAO = '2.0.0';
+const VERSAO = '2.2.0';
 
 // Quando roda como .exe, a pasta de referência é a do executável
 let isExe = false;
@@ -103,6 +109,35 @@ const buscarTickets = async (pool, grupo, mes) => {
   return [...porId.values()].map(({ _tecnicos, ...t }) => ({ ...t, 'Atribuído - Técnico': _tecnicos.join(', ') }));
 };
 
+// Chamados do grupo por mês no ano (contagem por ID, pois a view repete o chamado por técnico)
+const chamadosPorMes = async (pool, grupo, ano) => {
+  const [rows] = await pool.query(
+    `SELECT MONTH(\`Data de abertura\`) AS mes, COUNT(DISTINCT ID) AS total
+       FROM glpi.vw_dados_glpi_v2
+      WHERE \`Atribuído - Grupo técnico\` = ?
+        AND \`Data de abertura\` >= ? AND \`Data de abertura\` < ?
+      GROUP BY MONTH(\`Data de abertura\`)`,
+    [grupo, `${ano}-01-01 00:00:00`, `${Number(ano) + 1}-01-01 00:00:00`]
+  );
+  return Array.from({ length: 12 }, (_, i) => ({
+    mes: `${ano}-${String(i + 1).padStart(2, '0')}`,
+    total: Number(rows.find(r => Number(r.mes) === i + 1)?.total || 0)
+  }));
+};
+
+// Configuração do GLPI enviada pelo painel; .env local serve de padrão em desenvolvimento
+const configGlpi = (body) => ({
+  db: {
+    host: body.db?.host || process.env.GLPI_DB_HOST,
+    port: body.db?.port || process.env.GLPI_DB_PORT || 3306,
+    user: body.db?.user || process.env.GLPI_DB_USER,
+    password: body.db?.password || process.env.GLPI_DB_PASSWORD
+  },
+  grupo: body.grupo || process.env.GLPI_GRUPO || 'residentes_SAJMP'
+});
+const configValida = ({ db }) => !!(db.host && db.user && db.password);
+const anoValido = (ano) => /^\d{4}$/.test(String(ano || ''));
+
 const send = (res, status, body) => {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(body));
@@ -145,15 +180,8 @@ const server = http.createServer(async (req, res) => {
       const mes = String(body.mes || '');
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)) return send(res, 400, { error: 'Parâmetro mes inválido (use YYYY-MM)' });
 
-      // Configuração enviada pelo painel; .env local serve de padrão em desenvolvimento
-      const db = {
-        host: body.db?.host || process.env.GLPI_DB_HOST,
-        port: body.db?.port || process.env.GLPI_DB_PORT || 3306,
-        user: body.db?.user || process.env.GLPI_DB_USER,
-        password: body.db?.password || process.env.GLPI_DB_PASSWORD
-      };
-      const grupo = body.grupo || process.env.GLPI_GRUPO || 'residentes_SAJMP';
-      if (!db.host || !db.user || !db.password) return send(res, 400, { error: 'Configuração do banco do GLPI não informada.' });
+      const { db, grupo } = configGlpi(body);
+      if (!configValida({ db })) return send(res, 400, { error: 'Configuração do banco do GLPI não informada.' });
 
       const inicio = Date.now();
       const tickets = await buscarTickets(getPool(db), grupo, mes);
@@ -161,11 +189,75 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { mes, grupo, total: tickets.length, tickets });
     }
 
+    if (url.pathname === '/glpi/chamados-por-mes' && req.method === 'POST') {
+      const body = await lerJson(req);
+      if (!anoValido(body.ano)) return send(res, 400, { error: 'Parâmetro ano inválido (use YYYY)' });
+      const cfg = configGlpi(body);
+      if (!configValida(cfg)) return send(res, 400, { error: 'Configuração do banco do GLPI não informada.' });
+
+      const meses = await chamadosPorMes(getPool(cfg.db), cfg.grupo, String(body.ano));
+      console.log(`[GLPI] ${new Date().toLocaleTimeString('pt-BR')} chamados por mês de ${body.ano}: ${meses.reduce((a, m) => a + m.total, 0)} no ano`);
+      return send(res, 200, { ano: String(body.ano), grupo: cfg.grupo, meses });
+    }
+
+    // Painel de indicadores do mês (GLPI + SIGPA), no formato publicado no painel público
+    if (url.pathname === '/indicadores' && req.method === 'POST') {
+      const body = await lerJson(req);
+      const mes = String(body.mes || '');
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)) return send(res, 400, { error: 'Parâmetro mes inválido (use YYYY-MM)' });
+      const cfg = configGlpi(body);
+      if (!configValida(cfg)) return send(res, 400, { error: 'Configuração do banco do GLPI não informada.' });
+      const cred = body.sigpa || {};
+      if (!cred.user || !cred.password) return send(res, 401, { error: 'Informe seu usuário e senha do SIGPA.' });
+
+      const [ano, m] = mes.split('-').map(Number);
+      const inicio = Date.now();
+      const [glpi, dadosSigpa] = await Promise.all([
+        indicadoresGlpi.buscarIndicadoresGlpi(getPool(cfg.db), {
+          grupo: cfg.grupo, ano, mes: m,
+          analistas: Array.isArray(body.analistas) ? body.analistas : [],
+          excluirRequerentes: Array.isArray(body.excluirRequerentes) ? body.excluirRequerentes : []
+        }),
+        sigpa.buscarMes(cred, ano, m).catch(err => { err.banco = 'SIGPA'; throw err; })
+      ]);
+      console.log(`[INDICADORES] ${new Date().toLocaleTimeString('pt-BR')} ${mes} (${((Date.now() - inicio) / 1000).toFixed(1)} s)`);
+      return send(res, 200, { periodo: { ano, mes: m }, dados: { ...glpi, sigpa: dadosSigpa } });
+    }
+
+    // Evolução Total de um painel do SIGPA (desde a implantação)
+    if (url.pathname === '/sigpa/evolucao' && req.method === 'POST') {
+      const body = await lerJson(req);
+      if (!sigpa.PAINEIS.includes(body.painel)) return send(res, 400, { error: 'Painel inválido' });
+      const cred = body.sigpa || {};
+      if (!cred.user || !cred.password) return send(res, 401, { error: 'Informe seu usuário e senha do SIGPA.' });
+
+      const inicio = Date.now();
+      const evolucao = await sigpa.buscarEvolucao(cred, body.painel);
+      console.log(`[SIGPA] ${new Date().toLocaleTimeString('pt-BR')} evolução total de ${body.painel} (${((Date.now() - inicio) / 1000).toFixed(1)} s)`);
+      return send(res, 200, evolucao);
+    }
+
+    if (url.pathname === '/sigpa/indicadores' && req.method === 'POST') {
+      const body = await lerJson(req);
+      if (!anoValido(body.ano)) return send(res, 400, { error: 'Parâmetro ano inválido (use YYYY)' });
+      const cred = body.sigpa || {};
+      if (!cred.user || !cred.password) return send(res, 401, { error: 'Informe seu usuário e senha do SIGPA.' });
+
+      const inicio = Date.now();
+      const meses = await sigpa.buscarIndicadoresAno(cred, String(body.ano));
+      console.log(`[SIGPA] ${new Date().toLocaleTimeString('pt-BR')} indicadores de ${body.ano} (${((Date.now() - inicio) / 1000).toFixed(1)} s)`);
+      return send(res, 200, { ano: String(body.ano), meses });
+    }
+
     return send(res, 404, { error: 'Rota não encontrada' });
   } catch (err) {
     console.error('[ERRO]', err.code || '', err.message);
-    const semRede = ['ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENOTFOUND', 'ENETUNREACH'].includes(err.code);
-    return send(res, 502, { error: semRede ? 'Não foi possível conectar ao banco do GLPI. Verifique se está conectado na VPN.' : `Erro ao consultar o GLPI: ${err.message}` });
+    const banco = err.banco || (url.pathname.startsWith('/sigpa') ? 'SIGPA' : 'GLPI');
+    // 28P01/28000: usuário ou senha do PostgreSQL (SIGPA) inválidos
+    if (['28P01', '28000'].includes(err.code)) return send(res, 401, { error: 'Usuário ou senha do SIGPA inválidos.', banco: 'SIGPA' });
+    const semRede = ['ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENOTFOUND', 'ENETUNREACH'].includes(err.code)
+      || /timeout/i.test(err.message);
+    return send(res, 502, { error: semRede ? `Não foi possível conectar ao banco do ${banco}. Verifique se está conectado na VPN.` : `Erro ao consultar o ${banco}: ${err.message}` });
   }
 });
 

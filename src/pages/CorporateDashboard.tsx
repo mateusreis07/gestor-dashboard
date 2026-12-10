@@ -2,12 +2,14 @@ import { exportDashboardToPDF } from '../utils/pdfExport';
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { Building2, Briefcase, Calendar, Edit, Save, X, Trash2, Plus, ArrowLeft, GraduationCap, LayoutDashboard, Settings, LogOut, BarChart2, Loader2, FileDown } from 'lucide-react';
+import { Building2, Briefcase, Calendar, Edit, Save, X, Trash2, Plus, ArrowLeft, GraduationCap, LayoutDashboard, Settings, LogOut, BarChart2, Loader2, FileDown, RefreshCw } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, LabelList, Cell } from 'recharts';
 import { loadCorporateData, saveCorporateData } from '../utils/corporateData';
 import { corporateService } from '../services/corporateService';
 import type { CorporateData } from '../utils/corporateData';
 import styles from './TeamDashboard.module.css';
+import { useLocalAgent } from '../hooks/useLocalAgent';
+import { glpiAgent, AgentOfflineError, AGENT_VERSION_SIGPA } from '../services/glpiAgent';
 
 export function CorporateDashboard() {
   const { user, role, logout } = useAuth();
@@ -107,6 +109,72 @@ export function CorporateDashboard() {
         setIsEditing(false);
       }
     }
+  };
+
+  // Preenche "Chamados por Mês" de um ano com a contagem direto do GLPI (via agente local)
+  const { runWithAgent, agentSetupModal } = useLocalAgent(AGENT_VERSION_SIGPA);
+  // texto do andamento (ex.: "Buscando 2024 (2/4)..."), ou null quando parado
+  const [glpiProgress, setGlpiProgress] = useState<string | null>(null);
+  const isSyncingGlpi = glpiProgress !== null;
+  const enMonthKeys = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const currentYear = String(new Date().getFullYear());
+
+  // Anos que podem ser atualizados: os que já existem no painel + o ano atual (mais recente primeiro)
+  const glpiYears = useMemo(() => {
+    const years = new Set(Object.keys(data || {}).filter(k => /^calls\d{4}$/.test(k)).map(k => k.replace('calls', '')));
+    years.add(currentYear);
+    return [...years].sort((a, b) => b.localeCompare(a));
+  }, [data, currentYear]);
+  const [glpiYear, setGlpiYear] = useState(currentYear);
+
+  // Busca os anos em sequência (uma consulta por vez no GLPI) e salva no fim.
+  // Se um ano falhar, salva os que já deram certo.
+  const syncCallsFromGlpi = async (years: string[]) => {
+    if (!data) return;
+    let updated = { ...data };
+    const done: string[] = [];
+    let error: any = null;
+    try {
+      for (let i = 0; i < years.length; i++) {
+        const year = years[i];
+        setGlpiProgress(years.length > 1 ? `Buscando ${year} (${i + 1}/${years.length})...` : `Buscando ${year} no GLPI...`);
+        const { meses } = await glpiAgent.fetchCallsPerMonth(year);
+        const calls: Record<string, number> = {};
+        meses.forEach((m, idx) => { calls[enMonthKeys[idx]] = m.total; });
+        updated = { ...updated, [`calls${year}`]: calls };
+        done.push(year);
+      }
+    } catch (err) {
+      error = err;
+    }
+
+    try {
+      if (done.length > 0) {
+        setGlpiProgress('Salvando...');
+        await corporateService.updateCorporateData(updated);
+        saveCorporateData(updated);
+        setData(updated);
+        setEditData(JSON.parse(JSON.stringify(updated)));
+      }
+    } catch (err) {
+      error = error || err;
+    } finally {
+      setGlpiProgress(null);
+    }
+
+    if (error) {
+      const base = error instanceof AgentOfflineError
+        ? 'O agente foi fechado durante a consulta. Abra o agente-glpi.exe e tente de novo.'
+        : error?.response?.data?.error || error?.message || 'Erro ao atualizar os chamados pelo GLPI.';
+      alert(done.length > 0 ? `${base}\n\nAnos atualizados antes do erro: ${done.join(', ')}.` : base);
+    }
+  };
+
+  const handleGlpiSync = (years: string[]) => runWithAgent(() => syncCallsFromGlpi(years));
+  const handleGlpiSyncAll = () => {
+    const years = [...glpiYears].sort();
+    if (!confirm(`Atualizar pelo GLPI os chamados de todos os anos (${years.join(', ')})? Os valores atuais desses anos serão substituídos.`)) return;
+    handleGlpiSync(years);
   };
 
   const yearsKeys = useMemo(() => {
@@ -387,6 +455,42 @@ export function CorporateDashboard() {
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
                 {!isEditing && (
+                  <div
+                    title="Preencher os chamados por mês direto do banco do GLPI (precisa da VPN e do agente aberto)"
+                    style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '14px', padding: '6px' }}
+                  >
+                    {isSyncingGlpi ? (
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#1d4ed8', fontWeight: 700, padding: '4px 12px' }}>
+                        <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> {glpiProgress}
+                      </span>
+                    ) : (
+                      <>
+                        <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#1e40af', paddingLeft: '8px' }}>GLPI:</span>
+                        <select
+                          value={glpiYear}
+                          onChange={(e) => setGlpiYear(e.target.value)}
+                          aria-label="Ano para atualizar pelo GLPI"
+                          style={{ border: '1px solid #bfdbfe', background: '#ffffff', color: '#0f172a', fontWeight: 700, borderRadius: '10px', padding: '8px 10px', cursor: 'pointer', outline: 'none', fontSize: '0.95rem' }}
+                        >
+                          {glpiYears.map(y => <option key={y} value={y}>{y}</option>)}
+                        </select>
+                        <button
+                          onClick={() => handleGlpiSync([glpiYear])}
+                          style={{ background: '#ffffff', border: '1px solid #93c5fd', color: '#1d4ed8', padding: '8px 14px', borderRadius: '10px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700 }}
+                        >
+                          <RefreshCw size={16} /> Atualizar ano
+                        </button>
+                        <button
+                          onClick={handleGlpiSyncAll}
+                          style={{ background: '#2563eb', border: 'none', color: '#ffffff', padding: '9px 14px', borderRadius: '10px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700 }}
+                        >
+                          <RefreshCw size={16} /> Atualizar todos os anos
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+                {!isEditing && (
                   <button
                     onClick={() => setIsEditing(true)}
                     style={{ background: '#2563eb', border: 'none', color: '#ffffff', padding: '10px 20px', borderRadius: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, transition: 'all 0.2s' }}
@@ -437,6 +541,8 @@ export function CorporateDashboard() {
               })}
             </div>
           )}
+
+          {agentSetupModal}
 
           {/* Charts: Monthly */}
           <section className="pdf-page-section" style={{ background: 'white', borderRadius: '16px', padding: '32px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #e2e8f0' }}>

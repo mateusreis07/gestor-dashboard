@@ -22,11 +22,11 @@ import { teamService } from '../services/teamService';
 import type { Ticket, Team, Chamado } from '../utils/types';
 import { ArrowLeft, LogOut, LayoutDashboard, Edit2, Star, ClipboardList, Ticket as TicketIcon, Heart, Share2, Calendar, Settings, Building2, FolderKanban, GraduationCap, BarChart2, Loader2, FileDown, Sparkles, HeartPulse } from 'lucide-react';
 import { exportDashboardToPDF } from '../utils/pdfExport';
-import { YearlyLineChart } from '../components/Dashboard/YearlyLineChart';
 import { HealthScoreGauge } from '../components/Dashboard/HealthScoreGauge';
 import { HealthScoreInsights } from '../components/Dashboard/HealthScoreInsights';
 import InsightsPanel from '../components/Dashboard/InsightsPanel';
 import styles from './TeamDashboard.module.css';
+import { IndicadoresPainel } from '../components/Indicadores/IndicadoresPainel';
 
 export function TeamDashboard() {
     const { teamId } = useParams<{ teamId: string }>();
@@ -69,54 +69,6 @@ export function TeamDashboard() {
     // Month Based View State
     const [currentViewMonth, setCurrentViewMonth] = useState<string>('');
     const [isExporting, setIsExporting] = useState(false);
-
-    // Tabs & Indicators State
-    const [yearlyIndicators, setYearlyIndicators] = useState<any[]>([]);
-    const [indicatorsYear, setIndicatorsYear] = useState<string>(new Date().getFullYear().toString());
-    const [isEditingIndicators, setIsEditingIndicators] = useState(false);
-    const [indicatorsForm, setIndicatorsForm] = useState(
-        Array.from({ length: 12 }, (_, i) => ({
-            month: `${indicatorsYear}-${String(i + 1).padStart(2, '0')}`,
-            peticionamento: '',
-            extrajudiciais: '',
-            documentos: '',
-            movimentos: '',
-        }))
-    );
-
-    // Fetch Yearly Indicators
-    useEffect(() => {
-        if (!currentTeam || activeTab !== 'indicadores') return;
-
-        teamService.getYearlyIndicators(currentTeam.id, indicatorsYear).then((data) => {
-            // Map the data into an array of 12 months for the chart & form
-            const monthsData = Array.from({ length: 12 }, (_, i) => {
-                const monthParam = `${indicatorsYear}-${String(i + 1).padStart(2, '0')}`;
-                const existing = data.find((d: any) => d.month === monthParam);
-                return {
-                    month: monthParam,
-                    peticionamento: existing?.peticionamento || '',
-                    extrajudiciais: existing?.extrajudiciais || '',
-                    documentos: existing?.documentos || '',
-                    movimentos: existing?.movimentos || '',
-                };
-            });
-            setYearlyIndicators(monthsData);
-            setIndicatorsForm(monthsData);
-        }).catch(err => console.error('Failed to load yearly indicators', err));
-    }, [currentTeam, activeTab, indicatorsYear]);
-
-    const handleSaveIndicators = async () => {
-        if (!currentTeam) return;
-        try {
-            await teamService.saveYearlyIndicators(currentTeam.id, indicatorsYear, indicatorsForm);
-            setIsEditingIndicators(false);
-            setYearlyIndicators([...indicatorsForm]);
-        } catch (error) {
-            console.error('Failed to save indicators', error);
-            alert('Erro ao salvar indicadores. Tente novamente.');
-        }
-    };
 
     // Load Available Months on Mount
     useEffect(() => {
@@ -1130,179 +1082,11 @@ export function TeamDashboard() {
                                     </div>
                                 </div>
                             )}
-                            {/* INDICADORES VIEW */}
-                            <div style={{
-                                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                                marginBottom: isExporting ? '16px' : '24px',
-                                background: '#ffffff', padding: isExporting ? '12px 20px' : '16px 24px',
-                                borderRadius: '16px', border: '1px solid #e2e8f0',
-                                boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
-                            }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                                    <div style={{ width: '40px', height: '40px', borderRadius: '12px', background: '#f0f9ff', border: '1px solid #bae6fd', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0ea5e9' }}>
-                                        <BarChart2 size={24} />
-                                    </div>
-                                    <div>
-                                        <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#0f172a', margin: 0 }}>Indicadores Anuais</h2>
-                                        <p style={{ fontSize: '0.85rem', color: '#64748b', margin: '4px 0 0 0' }}>Métricas preenchidas mês a mês por relatório</p>
-                                    </div>
-                                </div>
-
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#f8fafc', padding: '8px 16px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                                        <Calendar size={18} color="#64748b" />
-                                        <span style={{ fontSize: '0.875rem', fontWeight: 600, color: '#64748b' }}>Ano:</span>
-                                        <select
-                                            value={indicatorsYear}
-                                            onChange={(e) => setIndicatorsYear(e.target.value)}
-                                            style={{ border: 'none', background: 'transparent', fontWeight: 700, color: '#0f172a', cursor: 'pointer', outline: 'none', fontSize: '1rem' }}
-                                        >
-                                            {Array.from({ length: 16 }, (_, i) => 2015 + i).map(year => (
-                                                <option key={year} value={year}>{year}</option>
-                                            ))}
-                                        </select>
-                                    </div>
-
-                                    {role === 'TEAM' && !isExporting && (
-                                        <button
-                                            onClick={() => setIsEditingIndicators(true)}
-                                            style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#0ea5e9', color: '#ffffff', padding: '10px 20px', borderRadius: '12px', border: 'none', fontWeight: 700, cursor: 'pointer', transition: 'all 0.2s' }}
-                                            onMouseOver={(e) => { e.currentTarget.style.background = '#0284c7'; e.currentTarget.style.transform = 'translateY(-1px)'; }}
-                                            onMouseOut={(e) => { e.currentTarget.style.background = '#0ea5e9'; e.currentTarget.style.transform = 'translateY(0)'; }}
-                                        >
-                                            Preencher Mês
-                                        </button>
-                                    )}
-                                </div>
+                            {/* Painel igual ao público (indicadores-mppa.vercel.app) */}
+                            <div style={{ marginBottom: '40px' }}>
+                                <IndicadoresPainel podeEditar={role === 'TEAM'} isExporting={isExporting} />
                             </div>
 
-                            <div style={{
-                                display: 'grid',
-                                gridTemplateColumns: 'repeat(auto-fit, minmax(450px, 1fr))',
-                                gap: isExporting ? '16px' : '24px'
-                            }}>
-                                <YearlyLineChart
-                                    data={yearlyIndicators.map(indicator => ({
-                                        name: indicator.month.split('-')[1],
-                                        value: Number(indicator.peticionamento) || 0
-                                    }))}
-                                    title="Evolução de Peticionamento"
-                                    color="#5865F2"
-                                    isExporting={isExporting}
-                                />
-                                <YearlyLineChart
-                                    data={yearlyIndicators.map(indicator => ({
-                                        name: indicator.month.split('-')[1],
-                                        value: Number(indicator.extrajudiciais) || 0
-                                    }))}
-                                    title="Novos Extrajudiciais"
-                                    color="#5865F2"
-                                    isExporting={isExporting}
-                                />
-                                <YearlyLineChart
-                                    data={yearlyIndicators.map(indicator => ({
-                                        name: indicator.month.split('-')[1],
-                                        value: Number(indicator.documentos) || 0
-                                    }))}
-                                    title="Documentos Emitidos"
-                                    color="#5865F2"
-                                    isExporting={isExporting}
-                                />
-                                <YearlyLineChart
-                                    data={yearlyIndicators.map(indicator => ({
-                                        name: indicator.month.split('-')[1],
-                                        value: Number(indicator.movimentos) || 0
-                                    }))}
-                                    title="Movimentos Taxonômicos"
-                                    color="#5865F2"
-                                    isExporting={isExporting}
-                                />
-                            </div>
-
-                            {isEditingIndicators && (
-                                <div style={{
-                                    position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-                                    background: 'rgba(0, 0, 0, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                    zIndex: 1000, backdropFilter: 'blur(4px)', padding: '20px'
-                                }}>
-                                    <div style={{
-                                        background: 'white', padding: '32px', borderRadius: '24px',
-                                        width: '100%', maxWidth: '800px', maxHeight: '90vh',
-                                        overflowY: 'auto', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)'
-                                    }}>
-                                        <h3 style={{ margin: '0 0 24px 0', fontSize: '1.5rem', fontWeight: 700, color: '#0f172a' }}>
-                                            Atualizar Indicadores ({indicatorsYear})
-                                        </h3>
-
-                                        <div style={{ overflowX: 'auto', marginBottom: '24px' }}>
-                                            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-                                                <thead>
-                                                    <tr>
-                                                        <th style={{ textAlign: 'left', padding: '12px', borderBottom: '2px solid #e2e8f0', color: '#64748b' }}>Mês</th>
-                                                        <th style={{ textAlign: 'left', padding: '12px', borderBottom: '2px solid #e2e8f0', color: '#64748b' }}>Peticionamento</th>
-                                                        <th style={{ textAlign: 'left', padding: '12px', borderBottom: '2px solid #e2e8f0', color: '#64748b' }}>Novos Extrajudiciais</th>
-                                                        <th style={{ textAlign: 'left', padding: '12px', borderBottom: '2px solid #e2e8f0', color: '#64748b' }}>Documentos Emitidos</th>
-                                                        <th style={{ textAlign: 'left', padding: '12px', borderBottom: '2px solid #e2e8f0', color: '#64748b' }}>Movimentos Tax.</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody>
-                                                    {indicatorsForm.map((item, index) => {
-                                                        const mesLabels = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
-                                                        return (
-                                                            <tr key={index} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                                                <td style={{ padding: '12px', fontWeight: 600, color: '#334155' }}>
-                                                                    {mesLabels[index]}
-                                                                </td>
-                                                                <td style={{ padding: '8px' }}>
-                                                                    <input type="number" value={item.peticionamento} onChange={e => {
-                                                                        const newForm = [...indicatorsForm];
-                                                                        newForm[index].peticionamento = e.target.value;
-                                                                        setIndicatorsForm(newForm);
-                                                                    }} style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1', outline: 'none' }} />
-                                                                </td>
-                                                                <td style={{ padding: '8px' }}>
-                                                                    <input type="number" value={item.extrajudiciais} onChange={e => {
-                                                                        const newForm = [...indicatorsForm];
-                                                                        newForm[index].extrajudiciais = e.target.value;
-                                                                        setIndicatorsForm(newForm);
-                                                                    }} style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1', outline: 'none' }} />
-                                                                </td>
-                                                                <td style={{ padding: '8px' }}>
-                                                                    <input type="number" value={item.documentos} onChange={e => {
-                                                                        const newForm = [...indicatorsForm];
-                                                                        newForm[index].documentos = e.target.value;
-                                                                        setIndicatorsForm(newForm);
-                                                                    }} style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1', outline: 'none' }} />
-                                                                </td>
-                                                                <td style={{ padding: '8px' }}>
-                                                                    <input type="number" value={item.movimentos} onChange={e => {
-                                                                        const newForm = [...indicatorsForm];
-                                                                        newForm[index].movimentos = e.target.value;
-                                                                        setIndicatorsForm(newForm);
-                                                                    }} style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1', outline: 'none' }} />
-                                                                </td>
-                                                            </tr>
-                                                        )
-                                                    })}
-                                                </tbody>
-                                            </table>
-                                        </div>
-
-                                        <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
-                                            <button
-                                                onClick={() => setIsEditingIndicators(false)}
-                                                style={{ background: 'none', border: 'none', color: '#64748b', fontWeight: 600, cursor: 'pointer', padding: '8px 16px' }}>
-                                                Cancelar
-                                            </button>
-                                            <button
-                                                onClick={handleSaveIndicators}
-                                                style={{ background: '#2563eb', color: 'white', border: 'none', borderRadius: '8px', padding: '8px 24px', fontWeight: 600, cursor: 'pointer', boxShadow: '0 1px 2px rgba(0,0,0,0.05)' }}>
-                                                Salvar Indicadores
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
                         </div>
                     ) : (
                         <div className="pdf-page-section">

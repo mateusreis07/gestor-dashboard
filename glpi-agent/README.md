@@ -10,6 +10,13 @@ Permite atualizar os tickets do GLPI no painel **direto do banco do GLPI**, sem 
 
 Nas próximas vezes, basta abrir o `agente-glpi.exe` já baixado. Não precisa instalar nada.
 
+O mesmo agente também preenche (a partir da versão 2.1.0):
+
+- **Indicadores Anuais** → botão **Buscar do SIGPA**: Peticionamento, Novos Extrajudiciais, Documentos Emitidos e Movimentos Taxonômicos do ano, direto do banco do SIGPA (`192.168.164.6`). Cada pessoa usa o **próprio usuário do SIGPA**, que fica salvo só no navegador dela e é enviado apenas ao agente local.
+- **Dados Institucionais** → botão **Atualizar do GLPI**: total de chamados do grupo em cada mês do ano escolhido.
+
+Se o agente aberto for de uma versão antiga, o painel pede para fechá-lo e baixar a versão nova.
+
 ## Como funciona
 
 O painel roda na Vercel, que não tem acesso ao banco do GLPI (`192.168.164.100`, disponível só pela VPN).
