@@ -19,7 +19,7 @@ export const AGENT_VERSION_PAINEL = '2.2.0';
 // Versão do agente que roda as verificações do Monitor SAJMP
 export const AGENT_VERSION_MONITOR = '2.3.0';
 // Versão do agente com o robô de registro no GLPI
-export const AGENT_VERSION_GLPI = '2.4.0';
+export const AGENT_VERSION_GLPI = '2.4.1';
 
 // O agente não está aberto neste computador (ou ainda não foi baixado)
 export class AgentOfflineError extends Error {

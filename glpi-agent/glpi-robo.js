@@ -219,6 +219,7 @@ class SessaoGLPI {
       throw new ErroGLPI('O GLPI não abriu o formulário de chamado (perfil sem permissão? está no perfil Técnico?).');
     }
     let html = r.texto;
+    let origem = 'página';
     let form = lerPagina(html).forms.find(f => f.campos.some(c => c.name === 'add'));
     if (!form) {
       // GLPI 10: o formulário vem por AJAX, na aba principal (ajax/common.tabs.php, aba Ticket$main)
@@ -226,10 +227,26 @@ class SessaoGLPI {
       const q = new URLSearchParams({ _glpi_tab: 'Ticket$main', _target: alvo, _itemtype: 'Ticket', id: '0' });
       const ra = await this.nav.get(this.url('ajax/common.tabs.php') + '?' + q.toString(), { 'X-Requested-With': 'XMLHttpRequest', Referer: r.url });
       html = ra.texto;
+      origem = 'aba AJAX';
       form = lerPagina(html).forms.find(f => f.campos.some(c => c.name === 'add'));
     }
     if (!form) throw new ErroGLPI('Formulário de novo chamado não reconhecido.');
-    return { url: r.url, form, html };
+    // paginaHtml: a página principal (no GLPI 10 o token de segurança também fica no <meta> do cabeçalho)
+    return { url: r.url, form, html, paginaHtml: r.texto, origem };
+  }
+
+  // Token de segurança (CSRF) do GLPI fora do formulário: campo oculto em outro trecho do HTML
+  // ou o <meta property="glpi:csrf_token"> do cabeçalho (GLPI 10)
+  static tokenNoHtml(...htmls) {
+    for (const h of htmls) {
+      if (!h) continue;
+      const m = /name=["']_glpi_csrf_token["'][^>]*?value=["']([^"']+)["']/i.exec(h)
+        || /value=["']([^"']+)["'][^>]*?name=["']_glpi_csrf_token["']/i.exec(h)
+        || /<meta[^>]+(?:property|name)=["']glpi:csrf_token["'][^>]*content=["']([^"']+)["']/i.exec(h)
+        || /<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["']glpi:csrf_token["']/i.exec(h);
+      if (m) return m[1];
+    }
+    return null;
   }
 
   // Número do usuário logado. No GLPI 10 o campo _actors vem vazio (o JavaScript da página o preenche);
@@ -248,7 +265,7 @@ class SessaoGLPI {
 
   // campos: { type, status, itilcategories_id, requesttypes_id, locations_id }
   async criarChamado(titulo, descricaoHtml, campos, grupoAtribuido) {
-    const { url, form, html } = await this.formularioNovo();
+    const { url, form, html, paginaHtml, origem } = await this.formularioNovo();
     const valores = {};
     const ordem = [];
     for (const c of form.campos) {
@@ -257,11 +274,22 @@ class SessaoGLPI {
       if (!(c.name in valores)) ordem.push(c.name);
       valores[c.name] = c.value;
     }
-    if (!('_glpi_csrf_token' in valores) || !('_actors' in valores)) {
-      throw new ErroGLPI('Formulário de chamado sem os campos esperados (_glpi_csrf_token/_actors).');
+    // Diagnóstico sem dados sensíveis: só os NOMES dos campos encontrados
+    const campos_encontrados = () => `Formulário lido da ${origem} (ação "${form.action || '(vazia)'}"); campos encontrados: ${ordem.join(', ') || '(nenhum)'}.`;
+
+    // Token de segurança: no formulário ou, no GLPI 10, em outro trecho/cabeçalho da página
+    if (!valores._glpi_csrf_token) {
+      const token = SessaoGLPI.tokenNoHtml(html, paginaHtml);
+      if (!token) throw new ErroGLPI(`O formulário de chamado veio sem o token de segurança do GLPI. ${campos_encontrados()}`);
+      if (!('_glpi_csrf_token' in valores)) ordem.unshift('_glpi_csrf_token');
+      valores._glpi_csrf_token = token;
     }
+    // _actors (requerente/atribuídos) é preenchido abaixo pelo robô; se o formulário não tiver o campo, ele é incluído
+    for (const k of ['name', 'content', '_actors']) if (!ordem.includes(k)) ordem.push(k);
+    if (!ordem.includes('add')) ordem.push('add');
+
     const uid = SessaoGLPI.usuarioDoFormulario(valores, html);
-    if (!uid) throw new ErroGLPI('Não foi possível identificar o usuário logado no formulário.');
+    if (!uid) throw new ErroGLPI(`Não foi possível identificar o usuário logado no formulário. ${campos_encontrados()}`);
     this.usuarioId = uid;
     const usuario = { itemtype: 'User', items_id: uid, use_notification: 1, alternative_email: '' };
     const atores = {

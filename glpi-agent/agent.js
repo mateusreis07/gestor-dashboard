@@ -30,7 +30,7 @@ const indicadoresGlpi = require('./indicadores-glpi');
 const monitor = require('./monitor');
 const glpiRobo = require('./glpi-robo');
 
-const VERSAO = '2.4.0';
+const VERSAO = '2.4.1';
 
 // Quando roda como .exe, a pasta de referência é a do executável
 let isExe = false;

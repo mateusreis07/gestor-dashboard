@@ -175,7 +175,9 @@ export function RegistroGlpiModal({ teamId, responsavel, onClose, onAtualizarCas
     : previa.em_andamento ? `${previa.em_andamento.por} está registrando este dia agora.`
     : erroDesc ? 'Não foi possível montar a descrição (veja o erro acima).'
     : !resumo ? 'Montando a descrição...'
-    : !resumo.total ? 'Nada selecionado para registrar.'
+    : !resumo.total ? (previa.monitoramento.faltam > 0 && !incluirMon
+      ? `Nada selecionado: marque "Registrar ${previa.monitoramento.faltam} chamado(s) de monitoramento" (no topo) ou escolha casos em Ações realizadas.`
+      : 'Nada selecionado: escolha casos em Ações realizadas.')
     : '';
 
   const registrar = () => {
