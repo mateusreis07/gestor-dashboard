@@ -44,9 +44,11 @@ interface Props {
   onClose: () => void;
   // consulta agora as verificações de ação (não alerta no Teams) para ver o que já foi ajustado
   onAtualizarCasos: () => Promise<void>;
+  // true: ocupa a página inteira (aba própria do navegador) em vez de abrir como janela sobreposta
+  pagina?: boolean;
 }
 
-export function RegistroGlpiModal({ teamId, responsavel, onClose, onAtualizarCasos }: Props) {
+export function RegistroGlpiModal({ teamId, responsavel, onClose, onAtualizarCasos, pagina = false }: Props) {
   const [data, setData] = useState(hojeBelem());
   const [previa, setPrevia] = useState<PreviaGlpi | null>(null);
   const [erro, setErro] = useState('');
@@ -65,6 +67,11 @@ export function RegistroGlpiModal({ teamId, responsavel, onClose, onAtualizarCas
   const [progresso, setProgresso] = useState('');
   const [erroReg, setErroReg] = useState('');
   const [criados, setCriados] = useState<number[]>([]);
+  const [confirmando, setConfirmando] = useState(false);
+  const [n2Pendente, setN2Pendente] = useState<Selecionado[] | null>(null);
+  const [n2Chamado, setN2Chamado] = useState('');
+  const [aviso, setAviso] = useState('');
+  const [erroDesc, setErroDesc] = useState('');
 
   const { runWithAgent, agentSetupModal } = useLocalAgent(AGENT_VERSION_GLPI);
 
@@ -85,10 +92,10 @@ export function RegistroGlpiModal({ teamId, responsavel, onClose, onAtualizarCas
   useEffect(() => { carregar(); }, [carregar]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !registrando) onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !registrando && !pagina) onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, registrando]);
+  }, [onClose, registrando, pagina]);
 
   const selecionados: Selecionado[] = useMemo(() => [...sel].map(k => {
     const [verificacao, chave] = k.split('\u0000');
@@ -101,8 +108,11 @@ export function RegistroGlpiModal({ teamId, responsavel, onClose, onAtualizarCas
     try {
       const r = await monitorApi.glpiDescricao(teamId, { data, selecionados, incluirMonitoramento: incluirMon, responsavel });
       setResumo(r);
+      setErroDesc('');
       if (forcar || !descEditada.current) { setDescricao(r.texto); descEditada.current = false; }
-    } catch { /* mantém a última */ }
+    } catch (e: any) {
+      setErroDesc(e?.response?.data?.error || e?.message || 'Não foi possível montar a descrição.');
+    }
   }, [teamId, data, selecionados, incluirMon, responsavel, previa]);
 
   useEffect(() => {
@@ -139,20 +149,20 @@ export function RegistroGlpiModal({ teamId, responsavel, onClose, onAtualizarCas
     return n;
   });
 
-  const marcarN2 = async (itens: Selecionado[], desfazer = false) => {
-    if (!itens.length) { alert('Selecione os casos primeiro.'); return; }
-    let chamado = '';
-    if (!desfazer) {
-      const r = prompt(`Marcar ${itens.length} caso(s) como ajustados pelo N2 / problema de integração?\n\nEles NÃO viram chamado individual: aparecem separados e numa linha da descrição.\n\nNº do chamado interno (opcional):`, '');
-      if (r === null) return;
-      chamado = r;
-    }
+  const gravarN2 = async (itens: Selecionado[], chamado: string, desfazer: boolean) => {
+    setAviso('');
     try {
       await monitorApi.glpiN2(teamId, { itens, chamado, desfazer, por: responsavel });
       await carregar();
     } catch (e: any) {
-      alert(e?.response?.data?.error || e?.message || 'Não foi possível marcar.');
+      setAviso(e?.response?.data?.error || e?.message || 'Não foi possível marcar.');
     }
+  };
+  const marcarN2 = (itens: Selecionado[], desfazer = false) => {
+    if (!itens.length) { setAviso('Selecione os casos primeiro.'); return; }
+    if (desfazer) { gravarN2(itens, '', true); return; }
+    setN2Chamado('');
+    setN2Pendente(itens);
   };
 
   const atualizarCasos = async () => {
@@ -160,11 +170,24 @@ export function RegistroGlpiModal({ teamId, responsavel, onClose, onAtualizarCas
     try { await onAtualizarCasos(); await carregar(); } finally { setAtualizando(false); }
   };
 
+  const totalACriar = soUm ? Math.min(1, resumo?.total || 0) : resumo?.total || 0;
+  const motivoBloqueio = !previa ? 'Carregando a prévia...'
+    : previa.em_andamento ? `${previa.em_andamento.por} está registrando este dia agora.`
+    : erroDesc ? 'Não foi possível montar a descrição (veja o erro acima).'
+    : !resumo ? 'Montando a descrição...'
+    : !resumo.total ? 'Nada selecionado para registrar.'
+    : '';
+
   const registrar = () => {
+    setErroReg('');
+    if (motivoBloqueio) { setErroReg(motivoBloqueio); return; }
     if (!usuario.trim() || !senha) { setErroReg('Informe seu usuário e senha do GLPI.'); return; }
-    const total = soUm ? 1 : resumo?.total || 0;
-    if (!total) return;
-    if (!confirm((soUm ? 'TESTE: será criado só 1 chamado real no GLPI.\n\n' : `Serão criados ${total} chamado(s) no GLPI.\n\n`) + 'Os chamados serão abertos no seu nome. Confirma?')) return;
+    if (!descricao.trim()) { setErroReg('A descrição está vazia.'); return; }
+    setConfirmando(true);
+  };
+
+  const executarRegistro = () => {
+    setConfirmando(false);
     salvarUsuario(usuario.trim());
     runWithAgent(async () => {
       setRegistrando(true);
@@ -230,9 +253,14 @@ export function RegistroGlpiModal({ teamId, responsavel, onClose, onAtualizarCas
 
   return (
     <>
-    <div role="dialog" aria-modal="true" style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', zIndex: 1000 }}
-      onClick={() => !registrando && onClose()}>
-      <div onClick={e => e.stopPropagation()} style={{ background: 'white', borderRadius: '20px', width: '100%', maxWidth: '1000px', maxHeight: '94vh', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 50px rgba(0,0,0,0.25)' }}>
+    <div role={pagina ? undefined : 'dialog'} aria-modal={pagina ? undefined : true}
+      style={pagina
+        ? { minHeight: '100vh', background: '#f1f5f9', display: 'flex', justifyContent: 'center', padding: '24px 16px' }
+        : { position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', zIndex: 1000 }}
+      onClick={() => !pagina && !registrando && onClose()}>
+      <div onClick={e => e.stopPropagation()} style={pagina
+        ? { background: 'white', borderRadius: '20px', width: '100%', maxWidth: '1100px', display: 'flex', flexDirection: 'column', boxShadow: '0 1px 3px rgba(0,0,0,0.06)', border: '1px solid #e2e8f0', alignSelf: 'flex-start' }
+        : { background: 'white', borderRadius: '20px', width: '100%', maxWidth: '1000px', maxHeight: '94vh', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 50px rgba(0,0,0,0.25)' }}>
         <div style={{ padding: '18px 24px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
           <h2 style={{ fontSize: '1.15rem', fontWeight: 700, color: '#0f172a', margin: 0, flex: 1, minWidth: '240px' }}>Registro do monitoramento no GLPI</h2>
           <input type="date" value={data} max={hojeBelem()} onChange={e => setData(e.target.value)} disabled={registrando} style={{ ...campo, width: '170px' }} />
@@ -240,10 +268,12 @@ export function RegistroGlpiModal({ teamId, responsavel, onClose, onAtualizarCas
             title="Consulta agora peticionamentos, intimações e fora de fluxo para ver o que já foi ajustado (não envia nada ao Teams)">
             {atualizando ? <Loader2 size={15} className="mon-spin" /> : <RefreshCw size={15} />} {atualizando ? 'Consultando...' : 'Atualizar casos agora'}
           </button>
-          <button onClick={onClose} disabled={registrando} title="Fechar" style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', padding: '4px' }}><X size={20} /></button>
+          <button onClick={onClose} disabled={registrando} title={pagina ? 'Fechar esta aba' : 'Fechar'} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', padding: '4px', display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
+            <X size={20} />{pagina && <span style={{ fontSize: '0.85rem' }}>Fechar aba</span>}
+          </button>
         </div>
 
-        <div style={{ padding: '16px 24px', overflow: 'auto', flex: 1 }}>
+        <div style={{ padding: '16px 24px', overflow: pagina ? 'visible' : 'auto', flex: 1 }}>
           {erro && <div style={{ color: '#b91c1c', marginBottom: '12px' }}>{erro}</div>}
           {!previa && !erro && <div style={{ display: 'flex', gap: '8px', alignItems: 'center', color: '#64748b' }}><Loader2 size={18} className="mon-spin" /> Carregando...</div>}
 
@@ -281,6 +311,18 @@ export function RegistroGlpiModal({ teamId, responsavel, onClose, onAtualizarCas
                   </button>
                   <span style={{ fontSize: '0.8rem', color: '#64748b' }}>{nSel ? `${nSel} caso(s) selecionado(s)` : 'Nenhum caso selecionado'}</span>
                 </div>
+                {aviso && <div style={{ marginBottom: '10px', color: '#b91c1c', fontWeight: 600, fontSize: '0.85rem' }}>{aviso}</div>}
+                {n2Pendente && (
+                  <div style={{ marginBottom: '12px', padding: '12px 14px', borderRadius: '10px', background: '#f5f3ff', border: '1px solid #ddd6fe' }}>
+                    <div style={{ fontWeight: 700, color: '#4c1d95', marginBottom: '4px' }}>Marcar {n2Pendente.length} caso(s) como ajustados pelo N2 / problema de integração?</div>
+                    <div style={{ fontSize: '0.82rem', color: '#5b21b6', marginBottom: '8px' }}>Eles NÃO viram chamado individual: aparecem separados e numa linha da descrição.</div>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                      <input style={{ ...campo, maxWidth: '260px' }} placeholder="Nº do chamado interno (opcional)" value={n2Chamado} onChange={e => setN2Chamado(e.target.value)} />
+                      <button style={btn(true, true)} onClick={() => { const itens = n2Pendente; setN2Pendente(null); gravarN2(itens, n2Chamado, false); }}>Confirmar</button>
+                      <button style={btn(false, true)} onClick={() => setN2Pendente(null)}>Cancelar</button>
+                    </div>
+                  </div>
+                )}
 
                 {secoes.length === 0 && <div style={{ color: '#64748b', fontSize: '0.875rem' }}>Nenhum caso pendente de registro. Os casos aparecem aqui depois que o monitoramento automático os encontra.</div>}
 
@@ -356,6 +398,7 @@ export function RegistroGlpiModal({ teamId, responsavel, onClose, onAtualizarCas
                 </div>
                 <textarea value={descricao} onChange={e => { setDescricao(e.target.value); descEditada.current = true; }}
                   style={{ ...campo, minHeight: '220px', fontFamily: 'Consolas, monospace', fontSize: '0.8rem' }} />
+                {erroDesc && <div style={{ marginTop: '8px', color: '#b91c1c', fontWeight: 600, fontSize: '0.85rem' }}>{erroDesc}</div>}
                 <div style={{ marginTop: '8px', fontWeight: 700, color: resumo?.total ? '#0f172a' : '#64748b', fontSize: '0.9rem' }}>
                   {resumo?.total ? `Serão criados ${resumo.total} chamado(s): ${resumo.n_monitoramento} de monitoramento + ${resumo.n_acoes} de ações (por lotação).` : 'Nada selecionado para registrar.'}
                 </div>
@@ -376,11 +419,25 @@ export function RegistroGlpiModal({ teamId, responsavel, onClose, onAtualizarCas
                   A senha é usada só para entrar no GLPI pelo agente deste computador e não fica guardada. Os chamados saem no seu nome.
                 </p>
                 <div style={{ marginTop: '12px', display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-                  <button style={btn(true)} onClick={registrar} disabled={registrando || !resumo?.total || !!previa.em_andamento}>
+                  <button style={{ ...btn(true), opacity: registrando || motivoBloqueio ? 0.6 : 1, cursor: registrando ? 'wait' : motivoBloqueio ? 'not-allowed' : 'pointer' }}
+                    onClick={registrar} disabled={registrando} title={motivoBloqueio || undefined}>
                     {registrando ? <Loader2 size={16} className="mon-spin" /> : <Send size={16} />} Registrar no GLPI
                   </button>
                   {progresso && <span style={{ fontSize: '0.875rem', color: '#334155', fontWeight: 600 }}>{progresso}</span>}
+                  {!progresso && motivoBloqueio && <span style={{ fontSize: '0.85rem', color: '#64748b' }}>{motivoBloqueio}</span>}
                 </div>
+                {confirmando && (
+                  <div style={{ marginTop: '12px', padding: '14px 16px', borderRadius: '10px', background: soUm ? '#fffbeb' : '#eff6ff', border: `1px solid ${soUm ? '#fde68a' : '#bfdbfe'}` }}>
+                    <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: '6px' }}>
+                      {soUm ? 'TESTE: será criado só 1 chamado real no GLPI.' : `Serão criados ${totalACriar} chamado(s) no GLPI.`}
+                    </div>
+                    <div style={{ fontSize: '0.85rem', color: '#475569', marginBottom: '10px' }}>Os chamados serão abertos no nome de <b>{usuario.trim()}</b>. Confirma?</div>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <button style={btn(true)} onClick={executarRegistro}><Send size={15} /> Confirmar e registrar</button>
+                      <button style={btn()} onClick={() => setConfirmando(false)}>Cancelar</button>
+                    </div>
+                  </div>
+                )}
                 {criados.length > 0 && <div style={{ marginTop: '8px', fontSize: '0.875rem' }}>Criados: {juntar(criados.map(linkCh))}</div>}
                 {erroReg && <div style={{ marginTop: '8px', color: '#b91c1c', fontWeight: 600, fontSize: '0.875rem' }}>{erroReg}</div>}
               </div>

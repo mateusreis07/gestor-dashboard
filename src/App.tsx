@@ -15,6 +15,7 @@ import { ImportConfiguration } from './pages/ImportConfiguration';
 import { ImportSchema } from './pages/ImportSchema';
 import { HealthScoreConfig } from './pages/HealthScoreConfig';
 import { CorporateDashboard } from './pages/CorporateDashboard';
+import { RegistroGlpiPage } from './pages/RegistroGlpiPage';
 
 function App() {
   return (
@@ -47,6 +48,11 @@ function App() {
           <Route path="/app/team/:teamId/indicadores" element={
             <ProtectedRoute>
               <TeamDashboard />
+            </ProtectedRoute>
+          } />
+          <Route path="/app/team/:teamId/monitoramento/registro-glpi" element={
+            <ProtectedRoute>
+              <RegistroGlpiPage />
             </ProtectedRoute>
           } />
           <Route path="/app/team/:teamId/monitoramento" element={

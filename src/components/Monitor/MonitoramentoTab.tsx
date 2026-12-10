@@ -13,7 +13,6 @@ import type { SigpaCredentials } from '../../services/glpiAgent';
 import { monitorApi } from '../../services/monitorService';
 import type { EstadoMonitor, Verificacao } from '../../services/monitorService';
 import { CasosModal, VerificacaoModal, HorarioModal } from './MonitorModais';
-import { RegistroGlpiModal } from './RegistroGlpiModal';
 
 // Aba "Monitoramento" do painel do time: Monitor SAJMP dentro do gestor.
 // O time monitora e consulta (agente local + VPN); o gestor (MANAGER) só visualiza.
@@ -58,7 +57,6 @@ export function MonitoramentoTab({ teamId }: { teamId: string }) {
   const [configDe, setConfigDe] = useState<Verificacao | null>(null);
   const [horarioAberto, setHorarioAberto] = useState(false);
   const [logAberto, setLogAberto] = useState(false);
-  const [registroAberto, setRegistroAberto] = useState(false);
   const [, setRelogio] = useState(0);
 
   const { runWithAgent, agentSetupModal } = useLocalAgent(AGENT_VERSION_MONITOR);
@@ -164,22 +162,8 @@ export function MonitoramentoTab({ teamId }: { teamId: string }) {
     return () => window.clearInterval(id);
   }, [!!minhaSessao]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // "Atualizar casos agora" do registro: consulta as verificações de ação (não alerta no Teams).
-  // Com agente e senha já prontos, espera terminar; senão abre os passos (agente / senha) e segue.
-  const atualizarCasosRegistro = async () => {
-    const verifs = (estado?.verificacoes || []).filter(v => v.ativa && v.registroGlpi);
-    const cred = sigpaCredentials.get();
-    if (cred && await glpiAgent.isRunning(AGENT_VERSION_MONITOR)) {
-      try {
-        await mon.consultarAvulsa(teamId, verifs, cred);
-      } catch (err: any) {
-        if (err instanceof SigpaAuthError) sigpaCredentials.clear();
-        alert(err?.message || 'Não foi possível consultar.');
-      }
-      return;
-    }
-    consultar(verifs);
-  };
+  // Registro no GLPI abre em uma aba própria do navegador (mais espaço para conferir os casos)
+  const abrirRegistroGlpi = () => window.open(`/app/team/${teamId}/monitoramento/registro-glpi`, '_blank');
 
   const testarTeams = async () => {
     setAviso(null);
@@ -257,7 +241,7 @@ export function MonitoramentoTab({ teamId }: { teamId: string }) {
               <button style={btn()} onClick={() => consultar(estado.verificacoes.filter(v => v.ativa))} disabled={mon.executando.size > 0} title="Consulta todas agora, só para ver (não alerta no Teams)">
                 <RefreshCw size={16} /> Consultar todas
               </button>
-              <button style={btn('pri')} onClick={() => setRegistroAberto(true)} title="Registrar no GLPI os chamados do monitoramento do dia">
+              <button style={btn('pri')} onClick={abrirRegistroGlpi} title="Abre em uma nova aba o registro no GLPI dos chamados do monitoramento do dia">
                 <Send size={16} /> Registrar no GLPI
               </button>
               <button style={btn()} onClick={verificarAgente} disabled={verificando} title="Confere se o agente está aberto, se a VPN está conectada e se o acesso ao SIGPA funciona">
@@ -385,14 +369,6 @@ export function MonitoramentoTab({ teamId }: { teamId: string }) {
       {casosDe && <CasosModal teamId={teamId} verificacao={casosDe} onClose={() => setCasosDe(null)} />}
       {configDe && <VerificacaoModal teamId={teamId} verificacao={configDe} podeEditar={podeEditar} onClose={() => setConfigDe(null)} onSalvo={carregar} />}
       {horarioAberto && <HorarioModal teamId={teamId} intervaloMin={config.intervaloMin} horario={config.horario} onClose={() => setHorarioAberto(false)} onSalvo={carregar} />}
-      {registroAberto && (
-        <RegistroGlpiModal
-          teamId={teamId}
-          responsavel={minhaSessao ? (trava?.nome || sigpaCredentials.get()?.user || 'Equipe') : (sigpaCredentials.get()?.user || trava?.nome || 'Equipe')}
-          onClose={() => { setRegistroAberto(false); carregar(); }}
-          onAtualizarCasos={atualizarCasosRegistro}
-        />
-      )}
       {agentSetupModal}
       {sigpaLogin && (
         <SigpaLoginModal

@@ -232,7 +232,9 @@ export const registrarConsultaAvulsa = async (teamId: string, resultados: Result
   const config = await garantirConfig(teamId);
   const verifs = await listarVerificacoes(teamId);
   const trava = await lerTrava(teamId, config.intervaloMin);
-  const podeAcompanhar = !trava || trava.dono === dono;
+  // mesma pessoa (usuário do SIGPA antes do "@") pode atualizar os casos de outra aba, como na aba do registro
+  const pessoa = (d: string) => d.split('@')[0];
+  const podeAcompanhar = !trava || trava.dono === dono || (!!dono && pessoa(trava.dono) === pessoa(dono));
   const agora = new Date();
   const saida = [];
   for (const r of resultados) {
