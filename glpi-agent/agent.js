@@ -18,6 +18,9 @@
 //   POST /indicadores           -> { mes: 'YYYY-MM', grupo, db, sigpa, analistas, excluirRequerentes }  painel do mês
 //   POST /sigpa/evolucao        -> { painel, sigpa }  evolução total de um painel do SIGPA
 //   POST /monitor/consultar     -> { sigpa, verificacoes: [{ nome, sql, campoLotacao }], timeoutS }  Monitor SAJMP
+//   POST /glpi/sessao           -> { url, usuario, senha, perfil, verificarSsl }  entra no GLPI (robô do formulário web)
+//   POST /glpi/chamado          -> { sessao, titulo, descricao, campos, grupoAtribuido }  cria um chamado
+//   POST /glpi/encerrar         -> { sessao }
 // ---------------------------------------------------------------------------
 const http = require('http');
 const path = require('path');
@@ -25,8 +28,9 @@ const mysql = require('mysql2/promise');
 const sigpa = require('./sigpa');
 const indicadoresGlpi = require('./indicadores-glpi');
 const monitor = require('./monitor');
+const glpiRobo = require('./glpi-robo');
 
-const VERSAO = '2.3.0';
+const VERSAO = '2.4.0';
 
 // Quando roda como .exe, a pasta de referência é a do executável
 let isExe = false;
@@ -239,6 +243,31 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, evolucao);
     }
 
+    // Registro no GLPI (robô no formulário web). A senha só é usada para entrar; a sessão fica na memória.
+    if (url.pathname === '/glpi/sessao' && req.method === 'POST') {
+      const body = await lerJson(req);
+      if (!body.url || !/^https?:\/\//.test(body.url)) return send(res, 400, { error: 'Endereço do GLPI inválido.' });
+      if (!body.usuario || !body.senha) return send(res, 400, { error: 'Informe usuário e senha do GLPI.' });
+      const sessao = await glpiRobo.abrirSessao(body);
+      console.log(`[GLPI] ${new Date().toLocaleTimeString('pt-BR')} sessão aberta no GLPI para ${body.usuario}`);
+      return send(res, 200, { sessao });
+    }
+
+    if (url.pathname === '/glpi/chamado' && req.method === 'POST') {
+      const body = await lerJson(req);
+      const s = glpiRobo.pegarSessao(body.sessao);
+      const numero = await s.criarChamado(String(body.titulo || 'Monitoramento Diário'), glpiRobo.textoParaHtml(String(body.descricao || '')),
+        body.campos || {}, body.grupoAtribuido);
+      console.log(`[GLPI] ${new Date().toLocaleTimeString('pt-BR')} chamado #${numero} criado`);
+      return send(res, 200, { chamado: numero });
+    }
+
+    if (url.pathname === '/glpi/encerrar' && req.method === 'POST') {
+      const body = await lerJson(req);
+      glpiRobo.encerrarSessao(body.sessao);
+      return send(res, 200, { ok: true });
+    }
+
     // Monitor SAJMP: roda as verificações (SQL do gestor) com sessão somente leitura
     if (url.pathname === '/monitor/consultar' && req.method === 'POST') {
       const body = await lerJson(req);
@@ -268,7 +297,16 @@ const server = http.createServer(async (req, res) => {
     return send(res, 404, { error: 'Rota não encontrada' });
   } catch (err) {
     console.error('[ERRO]', err.code || '', err.message);
-    const banco = err.banco || (url.pathname.startsWith('/sigpa') || url.pathname.startsWith('/monitor') ? 'SIGPA' : 'GLPI');
+    // Registro no GLPI (site web, não o banco): mensagens próprias
+    if (url.pathname.startsWith('/glpi/sessao') || url.pathname.startsWith('/glpi/chamado')) {
+      if (err instanceof glpiRobo.ErroGLPI) return send(res, 422, { error: err.message });
+      if (/CERT|SELF_SIGNED|UNABLE_TO_(GET|VERIFY)/.test(err.code || '')) {
+        return send(res, 502, { error: 'O certificado do site do GLPI não foi reconhecido neste computador (proxy da rede, como o Netskope?). Avise o responsável pelo painel.' });
+      }
+      const semRedeGlpi = ['ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENOTFOUND', 'ENETUNREACH', 'ECONNRESET'].includes(err.code);
+      return send(res, 502, { error: semRedeGlpi ? 'Não foi possível acessar o site do GLPI. Verifique se está conectado na VPN.' : `Erro ao falar com o GLPI: ${err.message}` });
+    }
+    const banco =err.banco || (url.pathname.startsWith('/sigpa') || url.pathname.startsWith('/monitor') ? 'SIGPA' : 'GLPI');
     // 28P01/28000: usuário ou senha do PostgreSQL (SIGPA) inválidos
     if (['28P01', '28000'].includes(err.code)) return send(res, 401, { error: 'Usuário ou senha do SIGPA inválidos.', banco: 'SIGPA' });
     const semRede = ['ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENOTFOUND', 'ENETUNREACH'].includes(err.code)

@@ -1,6 +1,7 @@
 import express from 'express';
 import { authMiddleware } from '../middleware/auth';
 import * as monitor from '../monitor/monitorService';
+import * as glpi from '../monitor/glpiRegistroService';
 
 // Monitor SAJMP (aba Monitoramento). O time do próprio painel usa e edita;
 // o gestor (MANAGER) só visualiza.
@@ -93,6 +94,60 @@ router.post('/:teamId/testar-teams', edicao, tratar(async (req, res) => {
   if (!monitor.teamsConfigurado()) return res.status(503).json({ error: 'Webhook do Teams não configurado no servidor (variável MONITOR_TEAMS_WEBHOOK).' });
   const ok = await monitor.enviarTeams('Monitor SAJMP: mensagem de teste', [`Teste enviado pelo gestor por ${texto(req.body?.responsavel) || 'equipe'}.`], 'good');
   res.status(ok ? 200 : 502).json({ ok, error: ok ? undefined : 'O Teams não aceitou a mensagem. Confira o webhook.' });
+}));
+
+// ------------------------------------------------------------------ registro no GLPI
+const dataValida = (v: any) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
+const selecao = (v: any): glpi.Selecionado[] => (Array.isArray(v) ? v : [])
+  .filter((s: any) => s && typeof s.verificacao === 'string' && typeof s.chave === 'string')
+  .map((s: any) => ({ verificacao: s.verificacao, chave: s.chave }));
+
+router.get('/:teamId/glpi/previa', leitura, tratar(async (req, res) => {
+  const data = dataValida(req.query.data);
+  if (!data) return res.status(400).json({ error: 'Data inválida (use AAAA-MM-DD).' });
+  res.set('Cache-Control', 'no-store').json(await glpi.montarPrevia(teamId(req), data));
+}));
+
+router.post('/:teamId/glpi/descricao', edicao, tratar(async (req, res) => {
+  const data = dataValida(req.body?.data);
+  if (!data) return res.status(400).json({ error: 'Data inválida.' });
+  res.json(await glpi.gerarDescricao(teamId(req), data, selecao(req.body?.selecionados), texto(req.body?.responsavel) || 'Equipe', req.body?.incluirMonitoramento !== false));
+}));
+
+router.post('/:teamId/glpi/n2', edicao, tratar(async (req, res) => {
+  const itens = selecao(req.body?.itens);
+  if (!itens.length) return res.status(400).json({ error: 'Nenhum caso selecionado.' });
+  const n = await glpi.marcarN2(teamId(req), itens, texto(req.body?.por) || 'Equipe', texto(req.body?.chamado, 60), !!req.body?.desfazer);
+  res.json({ ok: true, alterados: n });
+}));
+
+router.post('/:teamId/glpi/iniciar', edicao, tratar(async (req, res) => {
+  const data = dataValida(req.body?.data);
+  if (!data) return res.status(400).json({ error: 'Data inválida.' });
+  const r = await glpi.iniciarRegistro(teamId(req), data, selecao(req.body?.selecionados), req.body?.incluirMonitoramento !== false,
+    !!req.body?.soUm, texto(req.body?.por) || 'Equipe');
+  res.status(r.ok ? 200 : 409).json(r.ok ? r : { error: r.erro });
+}));
+
+router.post('/:teamId/glpi/anotar', edicao, tratar(async (req, res) => {
+  const data = dataValida(req.body?.data);
+  const chamado = Number(req.body?.chamado);
+  const tipo = req.body?.tipo === 'acao' ? 'acao' : 'monitoramento';
+  if (!data || !Number.isInteger(chamado) || chamado <= 0) return res.status(400).json({ error: 'Dados do chamado inválidos.' });
+  const g = req.body?.grupo;
+  const grupo = tipo === 'acao' && g ? {
+    verificacao: texto(g.verificacao, 300), lotacao: texto(g.lotacao, 300),
+    casos: (Array.isArray(g.casos) ? g.casos : []).map((c: any) => ({ chave: String(c?.chave || ''), processo: String(c?.processo || '') })),
+  } : undefined;
+  await glpi.anotarChamado(teamId(req), data, tipo, chamado, texto(req.body?.por) || 'Equipe', grupo);
+  res.json({ ok: true });
+}));
+
+router.post('/:teamId/glpi/finalizar', edicao, tratar(async (req, res) => {
+  const data = dataValida(req.body?.data);
+  if (!data) return res.status(400).json({ error: 'Data inválida.' });
+  await glpi.finalizarRegistro(teamId(req), data);
+  res.json({ ok: true });
 }));
 
 router.put('/:teamId/verificacoes/:id', edicao, tratar(async (req, res) => {

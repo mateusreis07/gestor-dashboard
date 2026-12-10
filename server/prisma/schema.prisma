@@ -256,3 +256,17 @@ model MonitorTrava {
   desde  DateTime
   sinal  DateTime
 }
+
+// Chamados do monitoramento já registrados no GLPI, por dia (evita registrar em dobro)
+model MonitorRegistroGlpi {
+  id            String   @id @default(uuid())
+  teamId        String
+  data          String // dia do monitoramento (YYYY-MM-DD)
+  monitoramento Json     @default("[]") // números dos chamados de monitoramento
+  acoes         Json     @default("[]") // [{ chamado, verificacao, lotacao, processos, por, em }]
+  por           String   @default("")
+  emAndamento   Json? // { por, desde }: registro em andamento (um por vez)
+  updatedAt     DateTime @updatedAt
+
+  @@unique([teamId, data])
+}

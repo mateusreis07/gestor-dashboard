@@ -18,6 +18,8 @@ export const AGENT_VERSION_SIGPA = '2.1.0';
 export const AGENT_VERSION_PAINEL = '2.2.0';
 // Versão do agente que roda as verificações do Monitor SAJMP
 export const AGENT_VERSION_MONITOR = '2.3.0';
+// Versão do agente com o robô de registro no GLPI
+export const AGENT_VERSION_GLPI = '2.4.0';
 
 // O agente não está aberto neste computador (ou ainda não foi baixado)
 export class AgentOfflineError extends Error {
@@ -115,6 +117,13 @@ export const glpiAgent = {
   // Monitor SAJMP: roda as verificações no SIGPA (sessão somente leitura, no agente)
   runMonitorChecks: (verificacoes: { nome: string; sql: string; campoLotacao?: string }[], sigpa: SigpaCredentials) =>
     postAgent<{ resultados: ResultadoAgente[] }>('/monitor/consultar', { verificacoes, sigpa, timeoutS: 120 }),
+
+  // Registro no GLPI pelo formulário web (robô no agente); a senha só é usada para entrar
+  glpiOpenSession: (p: { url: string; usuario: string; senha: string; perfil: string; verificarSsl: boolean }) =>
+    postAgent<{ sessao: string }>('/glpi/sessao', p),
+  glpiCreateTicket: (p: { sessao: string; titulo: string; descricao: string; campos: Record<string, number>; grupoAtribuido: number }) =>
+    postAgent<{ chamado: number }>('/glpi/chamado', p),
+  glpiCloseSession: (sessao: string) => postAgent<{ ok: boolean }>('/glpi/encerrar', { sessao }).catch(() => ({ ok: false })),
 
   // Evolução total de um painel do SIGPA (desde a implantação até o último mês completo)
   fetchSigpaEvolution: (painel: PainelSigpa, sigpa: SigpaCredentials) =>

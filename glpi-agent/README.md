@@ -24,6 +24,12 @@ A partir da versão 2.3.0 o agente também roda as consultas do **Monitor SAJMP*
 - Histórico, casos acompanhados, estado dos alertas e a trava de "quem está monitorando" ficam no banco do gestor, compartilhados pelo time.
 - O alerta no Teams sai do servidor do gestor (variável `MONITOR_TEAMS_WEBHOOK` na Vercel); o link do webhook não fica no agente nem no código.
 
+A partir da versão 2.4.0 o agente também **registra os chamados do monitoramento no GLPI** (botão **Registrar no GLPI** na aba Monitoramento):
+
+- Como a API REST do GLPI não está habilitada, o agente usa o formulário web (robô portado do `glpi_robo.py`), com o login do analista. A senha só é usada para entrar e não fica guardada; a sessão do GLPI fica na memória do agente por até 15 minutos.
+- Cada chamado é anotado no gestor assim que é criado; só uma pessoa registra o mesmo dia por vez. Assim nada é registrado em dobro, mesmo se algo falhar no meio.
+- Se o formulário do GLPI mudar (atualização), o robô avisa que não reconheceu a página em vez de enviar algo errado. O primeiro uso real deve ser com **"Teste: registrar só 1 chamado"**.
+
 ## Como funciona
 
 O painel roda na Vercel, que não tem acesso ao banco do GLPI (`192.168.164.100`, disponível só pela VPN).

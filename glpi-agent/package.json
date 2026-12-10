@@ -1,6 +1,6 @@
 {
   "name": "gestor-glpi-agent",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "private": true,
   "description": "Agente local que consulta os bancos do GLPI e do SIGPA (via VPN) e entrega os dados ao painel Gestor",
   "main": "agent.js",
@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "dotenv": "^16.4.5",
+    "htmlparser2": "^9.1.0",
     "mysql2": "^3.9.7",
     "pg": "^8.23.1"
   },

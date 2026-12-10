@@ -83,4 +83,32 @@ export const monitorApi = {
     (await api.put(`${base(teamId)}/verificacoes/${id}`, dados)).data,
   atualizarConfig: async (teamId: string, dados: { intervaloMin?: number; horario?: Horario }) =>
     (await api.put(`${base(teamId)}/config`, dados)).data,
+
+  // Registro no GLPI
+  glpiPrevia: async (teamId: string, data: string) => (await api.get<PreviaGlpi>(`${base(teamId)}/glpi/previa`, { params: { data } })).data,
+  glpiDescricao: async (teamId: string, body: { data: string; selecionados: Selecionado[]; incluirMonitoramento: boolean; responsavel: string }) =>
+    (await api.post<{ texto: string; n_monitoramento: number; n_acoes: number; total: number }>(`${base(teamId)}/glpi/descricao`, body)).data,
+  glpiN2: async (teamId: string, body: { itens: Selecionado[]; chamado?: string; desfazer?: boolean; por: string }) =>
+    (await api.post(`${base(teamId)}/glpi/n2`, body)).data,
+  glpiIniciar: async (teamId: string, body: { data: string; selecionados: Selecionado[]; incluirMonitoramento: boolean; soUm: boolean; por: string }) =>
+    (await api.post<{ fila: ItemFila[]; glpi: ParametrosGlpi }>(`${base(teamId)}/glpi/iniciar`, body)).data,
+  glpiAnotar: async (teamId: string, body: { data: string; tipo: ItemFila['tipo']; chamado: number; grupo?: ItemFila['grupo']; por: string }) =>
+    (await api.post(`${base(teamId)}/glpi/anotar`, body)).data,
+  glpiFinalizar: async (teamId: string, data: string) => (await api.post(`${base(teamId)}/glpi/finalizar`, { data })).data,
 };
+
+export type Selecionado = { verificacao: string; chave: string };
+export type CasoPrevia = {
+  chave: string; processo: string; resolvido_em: string | null; registrado: { chamado: number; em: string; por?: string } | null;
+  n2?: { em: string; por?: string; chamado?: string }; selecionavel: boolean; marcado: boolean; controle?: boolean; massa?: { em: string; qtd: number };
+};
+export type GrupoPrevia = { verificacao: string; acao: string; modo: string; lotacao: string; casos: CasoPrevia[] };
+export type PreviaGlpi = {
+  data: string; url_glpi: string;
+  monitoramento: { total: number; ja_registrados: number[]; faltam: number };
+  acoes_registradas: { chamado: number; verificacao: string; lotacao: string; processos: string[]; por: string; em: string }[];
+  em_andamento: { por: string; desde: string } | null;
+  grupos: GrupoPrevia[];
+};
+export type ItemFila = { tipo: 'monitoramento' | 'acao'; grupo?: { verificacao: string; lotacao: string; casos: { chave: string; processo: string }[] } };
+export type ParametrosGlpi = { url: string; perfil: string; titulo: string; campos: Record<string, number>; grupoAtribuido: number; verificarSsl: boolean };
