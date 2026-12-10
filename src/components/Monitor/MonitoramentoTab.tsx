@@ -2,13 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import {
   Activity, Play, Square, RefreshCw, Zap, Send, List, Code2, Settings, Clock, Loader2, AlertTriangle,
-  CheckCircle2, XCircle, Radio, ChevronDown, ChevronUp, Eye,
+  CheckCircle2, XCircle, Radio, ChevronDown, ChevronUp, Eye, PlugZap,
 } from 'lucide-react';
 import { ResponsiveContainer, LineChart, Line, YAxis, ReferenceLine, Tooltip } from 'recharts';
 import { useMonitor } from '../../context/MonitorContext';
 import { useLocalAgent } from '../../hooks/useLocalAgent';
 import { SigpaLoginModal } from '../Upload/SigpaLoginModal';
-import { sigpaCredentials, SigpaAuthError, AgentOfflineError, AGENT_VERSION_MONITOR } from '../../services/glpiAgent';
+import { glpiAgent, versionAtLeast, sigpaCredentials, SigpaAuthError, AgentOfflineError, AGENT_VERSION_MONITOR } from '../../services/glpiAgent';
 import type { SigpaCredentials } from '../../services/glpiAgent';
 import { monitorApi } from '../../services/monitorService';
 import type { EstadoMonitor, Verificacao } from '../../services/monitorService';
@@ -127,6 +127,41 @@ export function MonitoramentoTab({ teamId }: { teamId: string }) {
     await mon.consultarAvulsa(teamId, verifs, c);
   });
 
+  // Verifica a cadeia toda: agente aberto (e na versão certa) -> VPN -> login no SIGPA.
+  // Se o agente estiver fechado ou antigo, abre o mesmo passo a passo da importação.
+  const [agente, setAgente] = useState<{ versao: string | null; em: string } | null>(null);
+  const [verificando, setVerificando] = useState(false);
+  const versaoOk = (v: string | null) => !!v && versionAtLeast(v, AGENT_VERSION_MONITOR);
+
+  const verificarAgente = async () => {
+    setAviso(null);
+    setVerificando(true);
+    const versao = await glpiAgent.getVersion();
+    setAgente({ versao, em: new Date().toISOString() });
+    setVerificando(false);
+    comSigpa(async (c) => {
+      setVerificando(true);
+      try {
+        const v = await glpiAgent.getVersion();
+        setAgente({ versao: v, em: new Date().toISOString() });
+        const { resultados } = await glpiAgent.runMonitorChecks([{ nome: 'Teste de conexão', sql: 'select 1' }], c);
+        if (resultados[0]?.erro) throw new Error(`O SIGPA respondeu com erro: ${resultados[0].erro}`);
+        setAviso({ tipo: 'ok', texto: `Tudo certo: agente ${v} aberto, VPN conectada e acesso ao SIGPA funcionando (usuário ${c.user}, ${resultados[0]?.duracaoMs ?? 0} ms).` });
+      } finally {
+        setVerificando(false);
+      }
+    });
+  };
+
+  // Enquanto esta aba monitora, confere o agente a cada 30 s para avisar se ele fechar
+  useEffect(() => {
+    if (!minhaSessao) return;
+    const conferir = async () => setAgente({ versao: await glpiAgent.getVersion(), em: new Date().toISOString() });
+    conferir();
+    const id = window.setInterval(conferir, 30000);
+    return () => window.clearInterval(id);
+  }, [!!minhaSessao]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const testarTeams = async () => {
     setAviso(null);
     try {
@@ -177,6 +212,13 @@ export function MonitoramentoTab({ teamId }: { teamId: string }) {
                 <span>{estado.teams ? <><CheckCircle2 size={13} color="#059669" style={{ verticalAlign: '-2px' }} /> Teams configurado</> : <><XCircle size={13} color="#b45309" style={{ verticalAlign: '-2px' }} /> Teams não configurado (alertas só na tela)</>}</span>
                 {estado.conexao === 'falha' && <span style={{ color: '#b91c1c' }}><AlertTriangle size={13} style={{ verticalAlign: '-2px' }} /> Último ciclo sem conexão com o banco</span>}
                 <span>{emAlerta ? <strong style={{ color: '#b91c1c' }}>{emAlerta} em alerta</strong> : 'Nenhuma verificação em alerta'}</span>
+                {podeEditar && agente && (
+                  versaoOk(agente.versao)
+                    ? <span title={`Verificado às ${hora(agente.em)}`}><CheckCircle2 size={13} color="#059669" style={{ verticalAlign: '-2px' }} /> Agente {agente.versao} aberto</span>
+                    : agente.versao
+                      ? <strong style={{ color: '#b45309' }} title={`Verificado às ${hora(agente.em)}`}><AlertTriangle size={13} style={{ verticalAlign: '-2px' }} /> Agente {agente.versao} desatualizado (precisa da {AGENT_VERSION_MONITOR})</strong>
+                      : <strong style={{ color: '#b91c1c' }} title={`Verificado às ${hora(agente.em)}`}><XCircle size={13} style={{ verticalAlign: '-2px' }} /> Agente não encontrado neste computador</strong>
+                )}
               </div>
             </div>
           </div>
@@ -196,6 +238,9 @@ export function MonitoramentoTab({ teamId }: { teamId: string }) {
               <button style={btn()} onClick={() => consultar(estado.verificacoes.filter(v => v.ativa))} disabled={mon.executando.size > 0} title="Consulta todas agora, só para ver (não alerta no Teams)">
                 <RefreshCw size={16} /> Consultar todas
               </button>
+              <button style={btn()} onClick={verificarAgente} disabled={verificando} title="Confere se o agente está aberto, se a VPN está conectada e se o acesso ao SIGPA funciona">
+                {verificando ? <Loader2 size={16} className="mon-spin" /> : <PlugZap size={16} />} Verificar agente
+              </button>
               <button style={btn()} onClick={testarTeams} title="Envia uma mensagem de teste ao canal do Teams"><Send size={16} /> Testar Teams</button>
               <button style={btn()} onClick={() => setHorarioAberto(true)} title="Horário e intervalo do monitoramento"><Settings size={16} /></button>
             </div>
@@ -206,6 +251,13 @@ export function MonitoramentoTab({ teamId }: { teamId: string }) {
           )}
         </div>
 
+        {minhaSessao && agente && !versaoOk(agente.versao) && (
+          <div style={{ marginTop: '14px', padding: '12px 14px', borderRadius: '10px', background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: '0.875rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <AlertTriangle size={18} />
+            {agente.versao ? 'O agente aberto está desatualizado: os ciclos não vão rodar.' : 'O agente não está respondendo: os ciclos não estão rodando.'}
+            <button style={{ ...btn('perigo', true), marginLeft: 'auto' }} onClick={verificarAgente}><PlugZap size={14} /> Verificar e reabrir</button>
+          </div>
+        )}
         {minhaSessao && (
           <div style={{ marginTop: '14px', padding: '10px 14px', borderRadius: '10px', background: '#eff6ff', color: '#1e40af', fontSize: '0.85rem' }}>
             Deixe o gestor aberto neste navegador enquanto monitora: pode trocar de aba do painel e minimizar, mas não feche nem recarregue a página. O agente e a VPN também precisam continuar ligados.
